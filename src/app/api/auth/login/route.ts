@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { serverConfig } from "@/lib/config";
 import { STATE_COOKIE, cookieOptions, safeNext, sealState } from "@/lib/session";
 
-// Sends the user to GitHub to sign in with the storeready GitHub App.
+// Sends the user to GitHub to sign in with the storeduo GitHub App.
 export async function GET(request: NextRequest) {
   const cfg = serverConfig();
   const origin = cfg.appUrl ?? request.nextUrl.origin;

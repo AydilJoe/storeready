@@ -1,6 +1,6 @@
 // A small GitHub REST client acting as the signed-in user. The token is a
 // GitHub App user token, so it only reaches repos where the user installed
-// storeready, and only with the permissions the app was granted.
+// storeduo, and only with the permissions the app was granted.
 
 import type { RepoSnapshot } from "./detect";
 import type { GeneratedFile } from "./generate";
@@ -31,7 +31,7 @@ export class GitHub {
         Authorization: `Bearer ${this.token}`,
         Accept: accept,
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "storeready",
+        "User-Agent": "storeduo",
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -180,7 +180,7 @@ export async function snapshotRepo(gh: GitHub, owner: string, repo: string): Pro
 // ---------------------------------------------------------------------------
 // Opening the pull request
 
-export const SETUP_BRANCH = "storeready/setup";
+export const SETUP_BRANCH = "storeduo/setup";
 
 export interface PullRequestResult {
   status: "opened" | "updated" | "up-to-date";
@@ -214,12 +214,12 @@ export async function openSetupPullRequest(
   if (tree.sha === baseCommit.tree.sha) return { status: "up-to-date" };
 
   const commit = await gh.request<{ sha: string }>("POST", `${base}/git/commits`, {
-    message: "Add storeready release workflow\n\nBuilds, signs and uploads the app to Google Play and TestFlight on every v* tag.",
+    message: "Add storeduo release workflow\n\nBuilds, signs and uploads the app to Google Play and TestFlight on every v* tag.",
     tree: tree.sha,
     parents: [baseSha],
   });
 
-  // The branch is storeready's own: point it at the new commit, creating it if needed.
+  // The branch is storeduo's own: point it at the new commit, creating it if needed.
   try {
     await gh.request("POST", `${base}/git/refs`, { ref: `refs/heads/${SETUP_BRANCH}`, sha: commit.sha });
   } catch (e) {
@@ -234,7 +234,7 @@ export async function openSetupPullRequest(
   if (open.length) return { status: "updated", url: open[0].html_url, number: open[0].number };
 
   const pr = await gh.request<{ number: number; html_url: string }>("POST", `${base}/pulls`, {
-    title: "Release to the App Store and Google Play with storeready",
+    title: "Release to the App Store and Google Play with storeduo",
     head: SETUP_BRANCH,
     base: info.defaultBranch,
     body,

@@ -59,5 +59,5 @@ git push --follow-tags
 Build numbers come from the clock, so you never edit them. The version must go up for every release the stores have already seen.
 
 ---
-_Opened by ${siteUrl ? `[storeready](${siteUrl})` : "storeready"}._`;
+_Opened by ${siteUrl ? `[storeduo](${siteUrl})` : "storeduo"}._`;
 }

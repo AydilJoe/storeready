@@ -1,4 +1,4 @@
-// Reads what storeready needs to know about a repo from a snapshot of a few
+// Reads what storeduo needs to know about a repo from a snapshot of a few
 // of its files. Pure: the GitHub calls that build the snapshot live in
 // github.ts, so this can be tested with plain objects.
 
@@ -110,7 +110,7 @@ export function detect(s: RepoSnapshot): Detection {
     findings.push({
       level: "blocker",
       title: "No package.json at the top of the repo",
-      detail: "storeready works with a web app whose package.json sits at the repo root. Apps inside a subfolder aren't supported yet.",
+      detail: "storeduo works with a web app whose package.json sits at the repo root. Apps inside a subfolder aren't supported yet.",
     });
   } else if (!pkg) {
     findings.push({ level: "blocker", title: "package.json couldn't be read", detail: "It isn't valid JSON." });
@@ -252,10 +252,10 @@ export function detect(s: RepoSnapshot): Detection {
       detail: "The pull request replaces it for iOS. Check the diff before merging.",
     });
   }
-  if ((s.workflowFiles ?? []).includes("storeready.yml")) {
+  if ((s.workflowFiles ?? []).includes("storeduo.yml")) {
     findings.push({
       level: "ok",
-      title: "storeready's workflow is already in this repo",
+      title: "storeduo's workflow is already in this repo",
       detail: "A new pull request updates it to the latest version.",
     });
   }

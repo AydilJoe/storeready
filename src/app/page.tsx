@@ -18,7 +18,7 @@ export default async function Home(props: PageProps<"/">) {
       <section className="hero">
         <h1>Your Capacitor app on the App Store and Google Play. No Mac needed.</h1>
         <p className="lede">
-          storeready adds a release workflow to your GitHub repo. Push a version tag, and GitHub builds, signs and
+          storeduo adds a release workflow to your GitHub repo. Push a version tag, and GitHub builds, signs and
           uploads your app to TestFlight and Google Play.
         </p>
         {session ? (
@@ -36,7 +36,7 @@ export default async function Home(props: PageProps<"/">) {
         <h2>How it works</h2>
         <ol className="steps">
           <li>
-            <strong>Pick your repo.</strong> storeready reads your Capacitor config and package.json, and tells you
+            <strong>Pick your repo.</strong> storeduo reads your Capacitor config and package.json, and tells you
             what to fix first, such as a Next.js app without static export.
           </li>
           <li>

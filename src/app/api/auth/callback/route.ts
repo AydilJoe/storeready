@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
 
   const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
     method: "POST",
-    headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "storeready" },
+    headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "storeduo" },
     body: JSON.stringify({
       client_id: cfg.clientId,
       client_secret: cfg.clientSecret,

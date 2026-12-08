@@ -20,7 +20,7 @@ export default async function Repos() {
       <h1>Choose a repo</h1>
       {repos.length === 0 ? (
         <div className="card">
-          <p>storeready isn&apos;t installed on any of your repos yet. Install it on the repo that holds your app.</p>
+          <p>storeduo isn&apos;t installed on any of your repos yet. Install it on the repo that holds your app.</p>
           <a className="button" href={install}>
             Install on GitHub
           </a>
@@ -41,7 +41,7 @@ export default async function Repos() {
             ))}
           </ul>
           <p className="muted">
-            Not listed? <a href={install}>Add it to storeready on GitHub</a>.
+            Not listed? <a href={install}>Add it to storeduo on GitHub</a>.
           </p>
         </>
       )}

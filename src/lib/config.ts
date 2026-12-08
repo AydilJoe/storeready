@@ -5,7 +5,7 @@ export interface ServerConfig {
   clientSecret: string;
   appSlug: string;
   sessionSecret: string;
-  /** Public origin, e.g. https://storeready.app. Falls back to the request's. */
+  /** Public origin, e.g. https://your-domain.example. Falls back to the request's. */
   appUrl?: string;
 }
 

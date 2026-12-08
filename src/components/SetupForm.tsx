@@ -74,7 +74,7 @@ export default function SetupForm(props: {
       }
       setResult({ kind: "done", status: data.status, url: data.url, number: data.number });
     } catch {
-      setResult({ kind: "error", message: "Couldn't reach storeready. Check your connection and try again." });
+      setResult({ kind: "error", message: "Couldn't reach storeduo. Check your connection and try again." });
     }
   }
 

@@ -29,7 +29,7 @@ describe("pullRequestBody", () => {
   });
 
   it("links to the site only when it knows the address", () => {
-    expect(pullRequestBody(defaultOptions())).toContain("_Opened by storeready._");
-    expect(pullRequestBody(defaultOptions(), "https://storeready.example")).toContain("[storeready](https://storeready.example)");
+    expect(pullRequestBody(defaultOptions())).toContain("_Opened by storeduo._");
+    expect(pullRequestBody(defaultOptions(), "https://storeduo.example")).toContain("[storeduo](https://storeduo.example)");
   });
 });

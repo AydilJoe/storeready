@@ -45,7 +45,7 @@ function repoHandler(over: { canPush?: boolean; size?: number; refExists?: boole
 }
 
 describe("openSetupPullRequest", () => {
-  it("commits every file on the storeready branch and opens a pull request", async () => {
+  it("commits every file on the storeduo branch and opens a pull request", async () => {
     const { gh, calls } = fakeGitHub(repoHandler());
     const r = await openSetupPullRequest(gh, "friend", "app", files, "body");
     expect(r).toEqual({ status: "opened", url: "https://github.com/friend/app/pull/8", number: 8 });

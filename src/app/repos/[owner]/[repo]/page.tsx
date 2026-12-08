@@ -37,7 +37,7 @@ export default async function RepoSetup(props: PageProps<"/repos/[owner]/[repo]"
             {owner}/{repo}
           </h1>
           <div className="card">
-            <p>storeready can&apos;t see this repo. Install the app on it, then come back.</p>
+            <p>storeduo can&apos;t see this repo. Install the app on it, then come back.</p>
             <a className="button" href={installUrl(serverConfig().appSlug)}>
               Install on GitHub
             </a>
@@ -61,7 +61,7 @@ export default async function RepoSetup(props: PageProps<"/repos/[owner]/[repo]"
       </p>
 
       <section>
-        <h2>What storeready found</h2>
+        <h2>What storeduo found</h2>
         <ul className="findings">
           {detection.findings.map((f) => (
             <li key={f.title} className={f.level}>

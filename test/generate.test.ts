@@ -142,7 +142,7 @@ describe("generateFiles", () => {
   });
 
   it.skipIf(!hasRuby())("writes a Fastfile Ruby accepts", () => {
-    const dir = mkdtempSync(join(tmpdir(), "storeready-"));
+    const dir = mkdtempSync(join(tmpdir(), "storeduo-"));
     const path = join(dir, "Fastfile");
     writeFileSync(path, generateFiles(defaultOptions()).find((f) => f.path === FASTFILE_PATH)!.content);
     expect(execFileSync("ruby", ["-c", path]).toString()).toContain("Syntax OK");

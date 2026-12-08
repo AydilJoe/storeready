@@ -33,16 +33,16 @@ describe("parseOptions", () => {
 
 describe("sameOrigin", () => {
   const req = (origin?: string) =>
-    new Request("https://storeready.test/api/x", { method: "POST", headers: origin ? { origin } : {} });
+    new Request("https://storeduo.test/api/x", { method: "POST", headers: origin ? { origin } : {} });
 
   it("accepts its own origin", () => {
-    expect(sameOrigin(req("https://storeready.test"))).toBe(true);
-    expect(sameOrigin(req("https://storeready.app"), "https://storeready.app")).toBe(true);
+    expect(sameOrigin(req("https://storeduo.test"))).toBe(true);
+    expect(sameOrigin(req("https://your-domain.example"), "https://your-domain.example")).toBe(true);
   });
 
   it("refuses other or missing origins", () => {
     expect(sameOrigin(req("https://evil.example"))).toBe(false);
     expect(sameOrigin(req())).toBe(false);
-    expect(sameOrigin(req("https://storeready.test"), "https://storeready.app")).toBe(false);
+    expect(sameOrigin(req("https://storeduo.test"), "https://your-domain.example")).toBe(false);
   });
 });

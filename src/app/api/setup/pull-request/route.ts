@@ -45,9 +45,9 @@ export async function POST(request: NextRequest) {
 }
 
 function explain(e: GitHubError): string {
-  if (e.status === 404) return "storeready can't see this repo. Check the app is installed on it.";
+  if (e.status === 404) return "storeduo can't see this repo. Check the app is installed on it.";
   if (/workflow/i.test(e.message)) {
-    return "storeready isn't allowed to add workflow files. Accept the app's updated permissions on GitHub, then try again.";
+    return "storeduo isn't allowed to add workflow files. Accept the app's updated permissions on GitHub, then try again.";
   }
   return e.message;
 }

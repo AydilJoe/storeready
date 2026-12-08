@@ -6,8 +6,8 @@ import { cookies } from "next/headers";
 import { serverConfig } from "./config";
 import { seal, unseal } from "./seal";
 
-export const SESSION_COOKIE = "sr_session";
-export const STATE_COOKIE = "sr_oauth";
+export const SESSION_COOKIE = "sd_session";
+export const STATE_COOKIE = "sd_oauth";
 
 export interface Session {
   token: string;

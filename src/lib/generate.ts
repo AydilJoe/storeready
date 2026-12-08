@@ -1,4 +1,4 @@
-// Builds the files storeready commits to a user's repo: a GitHub Actions
+// Builds the files storeduo commits to a user's repo: a GitHub Actions
 // workflow, a fastlane Fastfile and the Play "What's new" text.
 //
 // Pure: no I/O, so the browser preview and the server that opens the pull
@@ -23,7 +23,7 @@ export interface SetupOptions {
   playLanguage: string;
 }
 
-export const WORKFLOW_PATH = ".github/workflows/storeready.yml";
+export const WORKFLOW_PATH = ".github/workflows/storeduo.yml";
 export const FASTFILE_PATH = "fastlane/Fastfile";
 export const FASTLANE_VERSION = "2.242.0";
 
@@ -160,7 +160,7 @@ ${inputs.join("\n")}`
   if (o.android) jobs.push(androidJob(o));
   if (o.ios) jobs.push(iosJob(o));
 
-  return `# Made by storeready. Builds, signs and uploads the app on every v* tag.
+  return `# Made by storeduo. Builds, signs and uploads the app on every v* tag.
 name: Store release
 
 on:
@@ -314,7 +314,7 @@ ${webAndNative(o, "ios")}
           path: ~/Library/Logs/gym`;
 }
 
-export const FASTFILE = `# Made by storeready. Builds, signs and uploads the iPhone app to TestFlight.
+export const FASTFILE = `# Made by storeduo. Builds, signs and uploads the iPhone app to TestFlight.
 # Runs on a throwaway GitHub macOS machine: it makes a new signing
 # certificate on every run and revokes the old ones first.
 require "json"
