@@ -461,7 +461,7 @@ ${nodeSetup(o)}
 
       - name: Pick the newest stable Xcode
         run: |
-          XCODE=$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|_rc' | sort -V | tail -1)
+          XCODE=$(printf '%s\\n' /Applications/Xcode_*.app | grep -viE 'beta|_rc' | sort -V | tail -1)
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
 

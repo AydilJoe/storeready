@@ -43,9 +43,9 @@ jobs:
       - run: npm ci && npm run build
       - name: Apply storeduo CLI to fixture and build signed .aab
         env:
-          ANDROID_KEYSTORE_PASSWORD: smokepassword
-          ANDROID_KEY_ALIAS: upload
-          ANDROID_KEY_PASSWORD: smokepassword
+          KEYSTORE_PASSWORD: smokepassword
+          KEY_ALIAS: upload
+          KEY_PASSWORD: smokepassword
         run: |
           WORK="$RUNNER_TEMP/fixture-${{ matrix.fixture.name }}"
           rm -rf "$WORK"
@@ -67,10 +67,11 @@ jobs:
             -keystore "$RUNNER_TEMP/smoke.keystore" \
             -keyalg RSA -keysize 2048 -validity 365 \
             -alias upload \
-            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
-            -keypass "$ANDROID_KEY_PASSWORD" \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
             -dname "CN=Smoke, OU=Dev, O=Storeduo, L=SF, S=CA, C=US"
-          export ANDROID_KEYSTORE_BASE64=$(base64 -w 0 "$RUNNER_TEMP/smoke.keystore")
+          KEYSTORE_BASE64=$(base64 -w 0 "$RUNNER_TEMP/smoke.keystore")
+          export KEYSTORE_BASE64
 
           node scripts/run-generated-steps.mjs "$WORK/.github/workflows/storeduo.yml" \
             --job android \
