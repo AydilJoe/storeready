@@ -1,12 +1,19 @@
-// Builds the files storeduo commits to a user's repo: a GitHub Actions
+// Builds the files storeduo writes to a user's repo: a GitHub Actions
 // workflow, a fastlane Fastfile and the Play "What's new" text.
 //
-// Pure: no I/O, so the browser preview and the server that opens the pull
-// request produce exactly the same bytes. The workflow is the one in the
-// "Ship a Capacitor app to the App Store and Google Play from GitHub" guide,
-// itself a trimmed-down copy of Duitful's release pipeline.
+// Pure: no I/O, so tests, the CLI and any future tool produce identical bytes.
+// The workflow is the one in the "Ship a Capacitor app to the App Store and
+// Google Play from GitHub" guide, trimmed down from Duitful's release pipeline.
 
-export type PackageManager = "npm" | "pnpm" | "yarn" | "yarn-berry";
+export type PackageManager = "npm" | "pnpm" | "yarn" | "yarn-berry" | "bun" | "none";
+export type ReleaseTrigger = "tag" | "branch";
+
+export interface EasyModeAssets {
+  assetPath: "assets" | "resources";
+  iconBackground: string;
+  splashBackground: string;
+  splashBackgroundDark: string;
+}
 
 export interface SetupOptions {
   android: boolean;
@@ -22,14 +29,37 @@ export interface SetupOptions {
   iosCommitted: boolean;
   /** Play Console default language, used for the release notes folder. */
   playLanguage: string;
+  /** When releases run: on v* tags (default) or on push to a branch. */
+  trigger?: ReleaseTrigger;
+  /** Branch name when trigger === "branch" (default "main"). */
+  releaseBranch?: string;
+  /** Optional relative subfolder for monorepos (e.g. "apps/web"). */
+  subdir?: string;
+  /** Optional Easy Mode @capacitor/assets configuration. */
+  assets?: EasyModeAssets;
+}
+
+export interface SecretSpec {
+  name: string;
+  platform: "android" | "ios";
+  description: string;
 }
 
 export const WORKFLOW_PATH = ".github/workflows/storeduo.yml";
 export const FASTFILE_PATH = "fastlane/Fastfile";
 export const FASTLANE_VERSION = "2.242.0";
 
-export function changelogPath(playLanguage: string): string {
-  return `fastlane/metadata/android/${playLanguage}/changelogs/default.txt`;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const BRANCH_RE = /^[A-Za-z0-9._/-]{1,100}$/;
+const SUBDIR_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+
+export function changelogPath(playLanguage: string, subdir?: string): string {
+  const base = `fastlane/metadata/android/${playLanguage}/changelogs/default.txt`;
+  return subdir ? `${subdir}/${base}` : base;
+}
+
+export function fastfilePath(subdir?: string): string {
+  return subdir ? `${subdir}/${FASTFILE_PATH}` : FASTFILE_PATH;
 }
 
 export function defaultOptions(): SetupOptions {
@@ -42,12 +72,79 @@ export function defaultOptions(): SetupOptions {
     androidCommitted: false,
     iosCommitted: false,
     playLanguage: "en-US",
+    trigger: "tag",
+    releaseBranch: "main",
   };
 }
 
 /** The build command a package manager would use for a `build` script. */
 export function buildCommandFor(pm: PackageManager): string {
-  return pm === "npm" ? "npm run build" : pm === "pnpm" ? "pnpm run build" : "yarn build";
+  switch (pm) {
+    case "npm":
+      return "npm run build";
+    case "pnpm":
+      return "pnpm run build";
+    case "bun":
+      return "bun run build";
+    case "yarn":
+    case "yarn-berry":
+      return "yarn build";
+    case "none":
+      return 'echo "No build step"';
+  }
+}
+
+export function requiredSecrets(o: Pick<SetupOptions, "android" | "ios">): SecretSpec[] {
+  const list: SecretSpec[] = [];
+  if (o.android) {
+    list.push(
+      {
+        name: "ANDROID_KEYSTORE_BASE64",
+        platform: "android",
+        description: "Base64-encoded Android upload keystore (.jks / .keystore)",
+      },
+      {
+        name: "ANDROID_KEYSTORE_PASSWORD",
+        platform: "android",
+        description: "Password for the Android upload keystore",
+      },
+      {
+        name: "ANDROID_KEY_ALIAS",
+        platform: "android",
+        description: "Key alias inside the Android upload keystore",
+      },
+      {
+        name: "ANDROID_KEY_PASSWORD",
+        platform: "android",
+        description: "Password for the Android signing key alias",
+      },
+      {
+        name: "PLAY_SERVICE_ACCOUNT_JSON",
+        platform: "android",
+        description: "Google Play service account JSON key for uploading .aab bundles",
+      },
+    );
+  }
+  if (o.ios) {
+    list.push(
+      {
+        name: "ASC_KEY_ID",
+        platform: "ios",
+        description: "App Store Connect API Key ID (10-character alphanumeric)",
+      },
+      {
+        name: "ASC_ISSUER_ID",
+        platform: "ios",
+        description: "App Store Connect API Issuer ID (UUID)",
+      },
+      {
+        name: "ASC_KEY_P8",
+        platform: "ios",
+        description: "Full contents of the App Store Connect AuthKey_*.p8 file",
+      },
+    );
+  }
+  return list;
 }
 
 /** Returns a list of problems; empty means the options are safe to use. */
@@ -63,9 +160,42 @@ export function validateOptions(o: SetupOptions): string[] {
   // GitHub would evaluate ${{ … }} itself, which is never what someone typing
   // a build command means.
   if (cmd.includes("${{")) errors.push("The build command can't contain ${{ … }}.");
-  if (!["npm", "pnpm", "yarn", "yarn-berry"].includes(o.packageManager)) errors.push("Unknown package manager.");
+  if (!["npm", "pnpm", "yarn", "yarn-berry", "bun", "none"].includes(o.packageManager)) {
+    errors.push("Unknown package manager.");
+  }
   if (!["22", "24"].includes(o.nodeVersion)) errors.push("Node.js must be 22 or 24.");
-  if (!/^[a-z]{2,3}(-[A-Z]{2})?$/.test(o.playLanguage ?? "")) errors.push("The Play language must look like en-US.");
+  if (!/^[a-z]{2,3}(-[A-Z]{2})?$/.test(o.playLanguage ?? "")) {
+    errors.push("The Play language must look like en-US.");
+  }
+  const trigger = o.trigger ?? "tag";
+  if (trigger !== "tag" && trigger !== "branch") {
+    errors.push('Trigger must be "tag" or "branch".');
+  }
+  if (trigger === "branch") {
+    const branch = o.releaseBranch ?? "main";
+    if (!BRANCH_RE.test(branch) || branch.includes("..") || branch.startsWith("/") || branch.endsWith("/")) {
+      errors.push("Invalid release branch name.");
+    }
+  }
+  if (o.subdir !== undefined && o.subdir !== "") {
+    if (!SUBDIR_RE.test(o.subdir) || o.subdir.split("/").some((p) => p === "." || p === "..")) {
+      errors.push("Invalid subdir path.");
+    }
+  }
+  if (o.assets) {
+    if (o.assets.assetPath !== "assets" && o.assets.assetPath !== "resources") {
+      errors.push('Asset path must be "assets" or "resources".');
+    }
+    for (const [label, value] of [
+      ["iconBackground", o.assets.iconBackground],
+      ["splashBackground", o.assets.splashBackground],
+      ["splashBackgroundDark", o.assets.splashBackgroundDark],
+    ] as const) {
+      if (!HEX_COLOR_RE.test(value)) {
+        errors.push(`${label} must be a 6-digit hex colour like #ffffff.`);
+      }
+    }
+  }
   return errors;
 }
 
@@ -77,25 +207,38 @@ export interface GeneratedFile {
 export function generateFiles(o: SetupOptions): GeneratedFile[] {
   const problems = validateOptions(o);
   if (problems.length) throw new Error(problems.join(" "));
+  const subdir = o.subdir || undefined;
   const files: GeneratedFile[] = [{ path: WORKFLOW_PATH, content: workflow(o) }];
-  if (o.ios) files.push({ path: FASTFILE_PATH, content: FASTFILE });
-  if (o.android) files.push({ path: changelogPath(o.playLanguage), content: "Bug fixes and improvements.\n" });
+  if (o.ios) files.push({ path: fastfilePath(subdir), content: FASTFILE });
+  if (o.android) files.push({ path: changelogPath(o.playLanguage, subdir), content: "Bug fixes and improvements.\n" });
   return files;
 }
 
 // ---------------------------------------------------------------------------
 
 function nodeSetup(o: SetupOptions): string {
-  const cache = o.packageManager === "npm" ? "\n          cache: npm" : "";
-  return `      - uses: actions/setup-node@v7
-        with:
-          node-version: ${o.nodeVersion}${cache}`;
+  const subdir = o.subdir || undefined;
+  const lines = [
+    `      - uses: actions/setup-node@v7`,
+    `        with:`,
+    `          node-version: ${o.nodeVersion}`,
+  ];
+  if (o.packageManager === "npm") {
+    lines.push(`          cache: npm`);
+    if (subdir) {
+      lines.push(`          cache-dependency-path: ${subdir}/package-lock.json`);
+    }
+  }
+  if (o.packageManager === "bun") {
+    lines.push(`      - uses: oven-sh/setup-bun@v2`);
+  }
+  return lines.join("\n");
 }
 
 function install(o: SetupOptions): string {
   switch (o.packageManager) {
     case "npm":
-      return "      - run: npm ci";
+      return `      - run: npm ci`;
     case "pnpm":
       return `      - name: Install dependencies
         run: |
@@ -111,6 +254,11 @@ function install(o: SetupOptions): string {
         run: |
           corepack enable
           yarn install --immutable`;
+    case "bun":
+      return `      - run: bun install --frozen-lockfile`;
+    case "none":
+      return `      - name: Install dependencies
+        run: echo "No JS package manager lockfile"`;
   }
 }
 
@@ -121,6 +269,21 @@ const READ_APP_ID = `      # The app ID lives only in capacitor.config.json (or 
           test -n "$ID" || { echo "::error::No appId in the Capacitor config"; exit 1; }
           echo "APP_ID=$ID" >> "$GITHUB_ENV"`;
 
+function assetsCommand(o: SetupOptions, platform: "android" | "ios"): string {
+  if (!o.assets) {
+    return `npx --yes @capacitor/assets generate --${platform}`;
+  }
+  const a = o.assets;
+  return [
+    `npx --yes @capacitor/assets generate --${platform}`,
+    `--assetPath ${a.assetPath}`,
+    `--iconBackgroundColor '${a.iconBackground}'`,
+    `--iconBackgroundColorDark '${a.iconBackground}'`,
+    `--splashBackgroundColor '${a.splashBackground}'`,
+    `--splashBackgroundColorDark '${a.splashBackgroundDark}'`,
+  ].join(" ");
+}
+
 function webAndNative(o: SetupOptions, platform: "android" | "ios"): string {
   const committed = platform === "android" ? o.androidCommitted : o.iosCommitted;
   const add = committed ? "" : `\n          npx cap add ${platform}`;
@@ -128,11 +291,13 @@ function webAndNative(o: SetupOptions, platform: "android" | "ios"): string {
   return `      - name: ${title}
         run: |
           ${o.buildCommand.trim()}${add}
-          npx --yes @capacitor/assets generate --${platform}
+          ${assetsCommand(o, platform)}
           npx cap sync ${platform}`;
 }
 
 function workflow(o: SetupOptions): string {
+  const trigger = o.trigger ?? "tag";
+  const branch = o.releaseBranch ?? "main";
   const inputs: string[] = [];
   if (o.android && o.ios) {
     inputs.push(`      android:
@@ -157,16 +322,25 @@ function workflow(o: SetupOptions): string {
 ${inputs.join("\n")}`
     : `  workflow_dispatch:         # or Actions -> Store release -> Run workflow`;
 
+  const pushTrigger =
+    trigger === "branch"
+      ? `  push:\n    branches: ["${branch}"]`
+      : `  push:\n    tags: ["v*"]            # git tag v1.2.0 && git push origin v1.2.0`;
+
+  const headerComment =
+    trigger === "branch"
+      ? `# Made by storeduo. Builds, signs and uploads the app on every push to ${branch}.`
+      : `# Made by storeduo. Builds, signs and uploads the app on every v* tag.`;
+
   const jobs: string[] = [];
   if (o.android) jobs.push(androidJob(o));
   if (o.ios) jobs.push(iosJob(o));
 
-  return `# Made by storeduo. Builds, signs and uploads the app on every v* tag.
+  return `${headerComment}
 name: Store release
 
 on:
-  push:
-    tags: ["v*"]            # git tag v1.2.0 && git push origin v1.2.0
+${pushTrigger}
 ${dispatch}
 
 jobs:
@@ -178,12 +352,23 @@ function jobIf(o: SetupOptions, platform: "android" | "ios"): string {
   return o.android && o.ios ? `\n    if: github.event_name != 'workflow_dispatch' || inputs.${platform}` : "";
 }
 
+function jobDefaults(o: SetupOptions): string {
+  return o.subdir ? `\n    defaults:\n      run:\n        working-directory: ${o.subdir}` : "";
+}
+
 function androidJob(o: SetupOptions): string {
+  const subdir = o.subdir || undefined;
+  const androidDir = subdir ? `${subdir}/android` : "android";
+  const aabArtifactPath = subdir
+    ? `${subdir}/android/app/build/outputs/bundle/release/app-release.aab`
+    : "android/app/build/outputs/bundle/release/app-release.aab";
+  const defaultTrack = (o.trigger ?? "tag") === "branch" ? "internal" : "production";
+
   return `  android:${jobIf(o, "android")}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 40${jobDefaults(o)}
     env:
-      TRACK: \${{ inputs.play_track || 'production' }}
+      TRACK: \${{ inputs.play_track || '${defaultTrack}' }}
     steps:
       - uses: actions/checkout@v7
 ${nodeSetup(o)}
@@ -200,7 +385,7 @@ ${webAndNative(o, "android")}
       # versionName from package.json; versionCode = minutes since
       # 1 Jan 2025 (UTC), so it always goes up and you never bump it.
       - name: Set the version
-        working-directory: android
+        working-directory: ${androidDir}
         run: |
           VERSION=$(node -p "require('../package.json').version")
           CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))
@@ -208,7 +393,7 @@ ${webAndNative(o, "android")}
           grep -E "versionCode|versionName" app/build.gradle
 
       - name: Build the signed bundle
-        working-directory: android
+        working-directory: ${androidDir}
         env:
           KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -233,7 +418,7 @@ ${webAndNative(o, "android")}
       - uses: actions/upload-artifact@v7
         with:
           name: app-release-aab
-          path: android/app/build/outputs/bundle/release/app-release.aab
+          path: ${aabArtifactPath}
 
       - uses: ruby/setup-ruby@v1
         if: env.TRACK != 'none'
@@ -266,7 +451,7 @@ ${webAndNative(o, "android")}
 function iosJob(o: SetupOptions): string {
   return `  ios:${jobIf(o, "ios")}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 60${jobDefaults(o)}
     env:
       LANG: en_US.UTF-8      # fastlane refuses to run without a UTF-8 locale
       LC_ALL: en_US.UTF-8
@@ -276,7 +461,7 @@ ${nodeSetup(o)}
 
       - name: Pick the newest stable Xcode
         run: |
-          XCODE=$(ls -d /Applications/Xcode_*.app | grep -viE 'beta|_rc' | sort -V | tail -1)
+          XCODE=$(printf '%s\\n' /Applications/Xcode_*.app | grep -viE 'beta|_rc' | sort -V | tail -1)
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
 

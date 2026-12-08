@@ -1,0 +1,11 @@
+{
+  "name": "monorepo-web-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node -e \"require('fs').mkdirSync('dist',{recursive:true}); require('fs').writeFileSync('dist/index.html','<!doctype html><h1>Monorepo Web</h1>')\""
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

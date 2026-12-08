@@ -1,11 +1,6 @@
 node_modules/
-.next/
-out/
+dist/
 coverage/
 *.tsbuildinfo
-next-env.d.ts
-.env
-.env.*
-!.env.example
-.vercel
+*.tgz
 .DS_Store

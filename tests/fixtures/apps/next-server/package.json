@@ -1,0 +1,11 @@
+{
+  "name": "next-server-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "next build"
+  },
+  "dependencies": {
+    "next": "^16.0.0"
+  }
+}

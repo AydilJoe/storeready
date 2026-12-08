@@ -1,0 +1,97 @@
+name: Smoke builds & freshness
+
+on:
+  pull_request:
+    paths:
+      - "src/lib/**"
+      - "src/cli/**"
+      - "tests/fixtures/**"
+      - ".github/workflows/smoke.yml"
+  schedule:
+    - cron: "0 4 * * 1" # Weekly on Monday 04:00 UTC
+  workflow_dispatch:
+    inputs:
+      run_ios:
+        description: "Run macOS iOS simulator smoke build"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  android-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        fixture:
+          - { name: vite-react, dir: ".", appId: com.storeduo.vitereact, webDir: dist }
+          - { name: plain-html, dir: ".", appId: com.storeduo.plainhtml, webDir: www }
+          - { name: monorepo-web, dir: "apps/web", appId: com.storeduo.monorepo, webDir: dist }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci && npm run build
+      - name: Apply storeduo CLI to fixture and build signed .aab
+        env:
+          KEYSTORE_PASSWORD: smokepassword
+          KEY_ALIAS: upload
+          KEY_PASSWORD: smokepassword
+        run: |
+          WORK="$RUNNER_TEMP/fixture-${{ matrix.fixture.name }}"
+          rm -rf "$WORK"
+          cp -R "tests/fixtures/apps/${{ matrix.fixture.name }}" "$WORK"
+          git -C "$WORK" init -q
+
+          node dist/cli/index.js check --dir "$WORK/${{ matrix.fixture.dir }}" --json
+          node dist/cli/index.js init \
+            --dir "$WORK/${{ matrix.fixture.dir }}" \
+            --app-id "${{ matrix.fixture.appId }}" \
+            --app-name "Smoke App" \
+            --web-dir "${{ matrix.fixture.webDir }}" \
+            --platforms android \
+            --json
+
+          npm --prefix "$WORK/${{ matrix.fixture.dir }}" install --no-audit --no-fund
+
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/smoke.keystore" \
+            -keyalg RSA -keysize 2048 -validity 365 \
+            -alias upload \
+            -storepass "$KEYSTORE_PASSWORD" \
+            -keypass "$KEY_PASSWORD" \
+            -dname "CN=Smoke, OU=Dev, O=Storeduo, L=SF, S=CA, C=US"
+          KEYSTORE_BASE64=$(base64 -w 0 "$RUNNER_TEMP/smoke.keystore")
+          export KEYSTORE_BASE64
+
+          node scripts/run-generated-steps.mjs "$WORK/.github/workflows/storeduo.yml" \
+            --job android \
+            --until "Check the bundle is signed" \
+            --cwd "$WORK"
+
+  freshness:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check latest Capacitor & Fastlane major versions
+        run: |
+          CAP_LATEST=$(npm view @capacitor/cli version)
+          ASSETS_LATEST=$(npm view @capacitor/assets version)
+          echo "Latest @capacitor/cli: $CAP_LATEST"
+          echo "Latest @capacitor/assets: $ASSETS_LATEST"
+          grep -E "CAPACITOR_VERSION|CAPACITOR_ASSETS_VERSION" src/lib/capacitorize.ts
+          grep -E "FASTLANE_VERSION" src/lib/generate.ts

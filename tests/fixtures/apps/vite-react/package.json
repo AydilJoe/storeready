@@ -1,0 +1,11 @@
+{
+  "name": "vite-react-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node -e \"require('fs').mkdirSync('dist',{recursive:true}); require('fs').writeFileSync('dist/index.html','<!doctype html><h1>Vite Fixture</h1>')\""
+  },
+  "devDependencies": {
+    "vite": "^7.0.0"
+  }
+}

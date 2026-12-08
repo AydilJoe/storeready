@@ -1,22 +1,21 @@
 # CLAUDE.md
 
-storeduo: a Next.js 16 site that adds a store release pipeline (GitHub Actions + fastlane) to a user's Capacitor repo through a pull request. See README.md for setup and architecture. Current work: `docs/plans/add-capacitor.md`.
+storeduo: a zero-dependency CLI (`npx storeduo`) and Agent Skill (`skills/storeduo/SKILL.md`) that wraps any web app with Capacitor and sets up automated GitHub Actions + Fastlane releases to Google Play and TestFlight. See `README.md` and `docs/plans/skill-and-cli.md`.
 
 ## Rules
 
-- `src/lib/generate.ts` and `src/lib/detect.ts` stay pure (no I/O, no Next.js imports): the browser, the server and later a CLI / skill / MCP server share them.
-- The generated workflow mirrors the tested guide. Change runner labels, action versions or the fastlane version only after checking them against a real run, and keep `FASTLANE_VERSION` pinned.
-- Never write to a user's default branch. All changes go on `storeduo/setup` as a pull request.
-- No database and no stored tokens beyond the sealed session cookie. Never log tokens, cookies or request bodies.
-- Anything from the browser is rebuilt field by field (`parseOptions`) and validated (`validateOptions`) before use. The build command is one line with no `${{`.
-- Next.js 16: `params` / `searchParams` are Promises, `cookies()` is async, `PageProps<'/route'>` is a generated global (`npm run typecheck` runs `next typegen` first). Read `node_modules/next/dist/docs/` before using an API you're unsure of.
+- `src/lib/*` stays **pure** (no filesystem, no network, no `process.env`). All local I/O, `git`/`gh` calls, and CLI argument parsing live in `src/cli/`.
+- Generated workflows mirror tested runs. Keep `CAPACITOR_VERSION`, `CAPACITOR_ASSETS_VERSION`, `FASTLANE_VERSION`, and action versions pinned; change them only after verifying in smoke builds.
+- Never place user-supplied strings inside `${{ }}`; keep `buildCommand` single-line and validated (`validateOptions`).
+- Never commit signing keys, `.p8` files, keystores, or service-account JSON into git, and never print secrets.
+- Keep zero runtime npm dependencies so `npx storeduo` starts fast.
 
 ## Commands
 
 ```sh
 npm test            # vitest
-npm run typecheck   # next typegen && tsc --noEmit
-npm run build
+npm run typecheck   # tsc --noEmit
+npm run build       # compile src/ -> dist/
 ```
 
 Run all three before pushing.
