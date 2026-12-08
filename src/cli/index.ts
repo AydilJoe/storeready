@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { runCheck } from "./check.js";
 import { runInit } from "./init.js";
+import { runInstallSkill, type AgentTarget } from "./install-skill.js";
 import { runSecrets } from "./secrets.js";
 import { runVerifyIcon } from "./verify-icon.js";
 
@@ -30,6 +31,7 @@ Usage:
   storeduo init [options]
   storeduo verify-icon <path> [--ios] [--json]
   storeduo secrets [--dir <path>] [--platforms android,ios] [--check] [--json]
+  storeduo install-skill [--global] [--agent claude|cursor|agents|all] [--dir <path>] [--json]
   storeduo skill-path
 
 Init options:
@@ -155,6 +157,26 @@ export function main(argv: string[]): number {
           dir: values.dir,
           platforms: values.platforms,
           check: values.check,
+          json: values.json,
+        });
+      }
+
+      case "install-skill": {
+        const { values } = parseArgs({
+          args: rest,
+          options: {
+            dir: { type: "string", default: "." },
+            global: { type: "boolean", default: false },
+            agent: { type: "string", default: "claude" },
+            json: { type: "boolean", default: false },
+          },
+          allowPositionals: false,
+        });
+        return runInstallSkill({
+          sourceDir: resolve(PKG_ROOT, "skills", "storeduo"),
+          targetBaseDir: values.dir,
+          global: values.global,
+          agent: values.agent as AgentTarget,
           json: values.json,
         });
       }

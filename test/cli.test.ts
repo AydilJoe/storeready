@@ -173,5 +173,12 @@ describe("Agent Skill integrity", () => {
     for (const secret of requiredSecrets({ android: true, ios: true })) {
       expect(secretsDoc).toContain(secret.name);
     }
+
+    const target = mkdtempSync(join(tmpdir(), "storeduo-skill-install-"));
+    const inst = runCli(["install-skill", "--dir", target, "--agent", "all", "--json"]);
+    expect(inst.code).toBe(0);
+    expect(existsSync(join(target, ".claude/skills/storeduo/SKILL.md"))).toBe(true);
+    expect(existsSync(join(target, ".cursor/skills/storeduo/SKILL.md"))).toBe(true);
+    expect(existsSync(join(target, ".agents/skills/storeduo/SKILL.md"))).toBe(true);
   });
 });

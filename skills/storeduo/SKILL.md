@@ -1,11 +1,21 @@
 ---
 name: storeduo
-description: Wrap any existing web app with Capacitor and set up automated GitHub Actions builds & uploads to Google Play and Apple TestFlight (App Store) without a Mac. Use when the user wants to turn a website or web app into an iOS/Android mobile app, add Capacitor, configure Fastlane/GitHub Actions mobile CI/CD, or prepare a web project for App Store / Google Play deployment.
+description: Wrap any existing web app with Capacitor and set up automated GitHub Actions builds & uploads to Google Play and Apple TestFlight (App Store) without a Mac. Use when the user invokes /storeduo or wants to turn a website or web app into an iOS/Android mobile app, add Capacitor, configure Fastlane/GitHub Actions mobile CI/CD, or prepare a web project for App Store / Google Play deployment.
+argument-hint: "[check | init | secrets]"
+user-invocable: true
 ---
 
 # storeduo — Ship any web app to App Store & Google Play via GitHub Actions
 
 Use the `storeduo` CLI (`npx storeduo` or `storeduo` if installed) for all deterministic checks, icon validation, and workflow/Fastfile generation. Never hand-write `.github/workflows/storeduo.yml` or `fastlane/Fastfile` from scratch — always generate them via `storeduo init`.
+
+## Slash command actions
+
+When invoked with an argument (`$ARGUMENTS`):
+- `/storeduo` (no argument): Run the full end-to-end workflow (Steps 1–8).
+- `/storeduo check`: Run Step 1 (`check --json`) and summarize blockers + store-review warnings, then ask if the user wants to fix them and continue to `init`.
+- `/storeduo init`: Run Steps 4–6 (confirm App Name, App ID, platforms, release trigger, icon → `storeduo init` → install & verify local build).
+- `/storeduo secrets`: Run Steps 7–8 (store setup, `gh secret set`, `storeduo secrets --check`, and verify the first GitHub Actions release).
 
 ## Workflow
 
