@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { defaultOptions } from "@/lib/generate";
-import { parseOptions, sameOrigin, validRepoName } from "@/lib/input";
+import { defaultOptions } from "../src/lib/generate.js";
+import { defaultAppId, defaultAppName, parseCapacitorChoices, parseOptions, validRepoName } from "../src/lib/input.js";
 
 describe("validRepoName", () => {
   it.each([
@@ -12,7 +12,7 @@ describe("validRepoName", () => {
     ["friend", "", false],
     ["a".repeat(40), "app", false],
     [1, "app", false],
-  ])("%s/%s → %s", (owner, repo, ok) => {
+  ])("%s/%s -> %s", (owner, repo, ok) => {
     expect(validRepoName(owner, repo)).toBe(ok);
   });
 });
@@ -31,18 +31,28 @@ describe("parseOptions", () => {
   });
 });
 
-describe("sameOrigin", () => {
-  const req = (origin?: string) =>
-    new Request("https://storeduo.test/api/x", { method: "POST", headers: origin ? { origin } : {} });
-
-  it("accepts its own origin", () => {
-    expect(sameOrigin(req("https://storeduo.test"))).toBe(true);
-    expect(sameOrigin(req("https://your-domain.example"), "https://your-domain.example")).toBe(true);
+describe("parseCapacitorChoices", () => {
+  it("accepts valid choices", () => {
+    const { choices, errors } = parseCapacitorChoices({
+      appId: "com.acme.demo",
+      appName: "Demo App",
+      webDir: "dist",
+    });
+    expect(errors).toEqual([]);
+    expect(choices).toEqual({ appId: "com.acme.demo", appName: "Demo App", webDir: "dist" });
   });
 
-  it("refuses other or missing origins", () => {
-    expect(sameOrigin(req("https://evil.example"))).toBe(false);
-    expect(sameOrigin(req())).toBe(false);
-    expect(sameOrigin(req("https://storeduo.test"), "https://your-domain.example")).toBe(false);
+  it("rejects placeholder appId and traversal webDir", () => {
+    const res = parseCapacitorChoices({ appId: "com.example.demo", appName: "Demo", webDir: "../dist" });
+    expect(res.choices).toBeUndefined();
+    expect(res.errors.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("defaultAppName & defaultAppId", () => {
+  it("derives clean defaults", () => {
+    expect(defaultAppName("my-cool_app")).toBe("My Cool App");
+    expect(defaultAppName("@org/super-long-name-that-exceeds-thirty-chars").length).toBeLessThanOrEqual(30);
+    expect(defaultAppId("Aydil-Joe", "123-app")).toBe("com.aydiljoe.app123app");
   });
 });

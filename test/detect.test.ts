@@ -7,7 +7,7 @@ import {
   nodeVersionsFor,
   readCapacitorConfig,
   type RepoSnapshot,
-} from "@/lib/detect";
+} from "../src/lib/detect.js";
 
 const pkg = (p: Record<string, unknown>) => JSON.stringify({ name: "app", version: "1.0.0", ...p });
 const capDeps = { dependencies: { "@capacitor/core": "^8.0.0" }, devDependencies: { "@capacitor/cli": "^8.0.0", "@capacitor/assets": "^4.0.0" } };
@@ -65,13 +65,18 @@ describe("detect", () => {
     expect(d.suggested).toMatchObject({ packageManager: "npm", buildCommand: "npm run build", androidCommitted: false });
   });
 
-  it("stops when Capacitor isn't set up", () => {
-    const s = good({ capacitorConfig: undefined, packageJson: pkg({ scripts: { build: "x" } }) });
-    expect(titles(s, "blocker")).toContain("Capacitor isn't set up yet");
+  it("classifies a plain web app without Capacitor as ready to wrap", () => {
+    const s = good({ capacitorConfig: undefined, packageJson: pkg({ scripts: { build: "vite build" }, devDependencies: { vite: "^7" } }) });
+    const d = detect(s);
+    expect(d.kind).toBe("web-build");
+    expect(hasBlockers(d)).toBe(false);
+    expect(d.detectedWebDir).toBe("dist");
   });
 
-  it("stops without package.json", () => {
-    expect(titles(good({ packageJson: undefined }), "blocker")).toContain("No package.json at the top of the repo");
+  it("stops when neither package.json nor static HTML is found", () => {
+    expect(titles(good({ packageJson: undefined, capacitorConfig: undefined, root: ["README.md"] }), "blocker")).toContain(
+      "No package.json or static web entry found",
+    );
   });
 
   it("stops on a missing or invalid app ID", () => {

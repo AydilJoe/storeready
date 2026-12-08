@@ -11,7 +11,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -22,5 +22,20 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
+      - name: Emit generated workflow variants
+        run: npm run lint:workflows -- "$RUNNER_TEMP/workflows"
+      - name: Lint generated workflows with actionlint
+        run: |
+          ACTIONLINT_VERSION="1.7.7"
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" "$RUNNER_TEMP/workflows"/*.yml .github/workflows/*.yml
+      - name: Verify npm package tarball
+        run: |
+          TARBALL=$(npm pack --silent)
+          TMP=$(mktemp -d)
+          npm --prefix "$TMP" install --no-save "$PWD/$TARBALL"
+          "$TMP/node_modules/.bin/storeduo" --version
+          "$TMP/node_modules/.bin/storeduo" --help > /dev/null
+          test -f "$("$TMP/node_modules/.bin/storeduo" skill-path)/SKILL.md"
+          rm -f "$TARBALL"

@@ -1,28 +1,38 @@
 {
   "name": "storeduo",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.2.0",
   "type": "module",
-  "description": "Ship a Capacitor app to the App Store and Google Play from GitHub, without a Mac.",
+  "description": "CLI and Agent Skill to wrap any web app with Capacitor and ship it to the App Store and Google Play from GitHub Actions, without a Mac.",
+  "bin": {
+    "storeduo": "./dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md"
+  ],
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "typecheck": "next typegen && tsc --noEmit",
-    "test": "vitest run"
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node -e \"import('node:fs').then(fs => fs.chmodSync('dist/cli/index.js', 0o755))\"",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint:workflows": "node scripts/emit-workflows.mjs"
   },
   "engines": {
     "node": ">=20.9"
   },
-  "dependencies": {
-    "next": "^16.5.1",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
-  },
+  "keywords": [
+    "capacitor",
+    "github-actions",
+    "fastlane",
+    "app-store",
+    "google-play",
+    "ios",
+    "android",
+    "agent-skill",
+    "cli"
+  ],
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "yaml": "^2.9.1"

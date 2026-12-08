@@ -13,7 +13,7 @@ import {
   generateFiles,
   validateOptions,
   type SetupOptions,
-} from "@/lib/generate";
+} from "../src/lib/generate.js";
 
 type Step = { name?: string; uses?: string; run?: string; if?: string; with?: Record<string, unknown> };
 type Workflow = {
@@ -161,14 +161,49 @@ describe("validateOptions", () => {
     ["a carriage return", { buildCommand: "npm run build\rx" }],
     ["a GitHub expression", { buildCommand: "echo ${{ secrets.ASC_KEY_P8 }}" }],
     ["a long command", { buildCommand: "x".repeat(201) }],
-    ["an unknown package manager", { packageManager: "bun" as never }],
+    ["an unknown package manager", { packageManager: "deno" as never }],
     ["an unknown Node.js", { nodeVersion: "18" as never }],
     ["Node.js 20, which no current Capacitor CLI accepts", { nodeVersion: "20" as never }],
     ["a bad language", { playLanguage: "english" }],
     ["a path in the language", { playLanguage: "../x" }],
+    ["a bad trigger", { trigger: "pr" as never }],
+    ["a bad subdir", { subdir: "../escape" }],
+    ["a bad icon color", { assets: { assetPath: "assets", iconBackground: "red", splashBackground: "#ffffff", splashBackgroundDark: "#000000" } }],
   ])("refuses %s", (_label, change) => {
     const o = opts(change as Partial<SetupOptions>);
     expect(validateOptions(o).length).toBeGreaterThan(0);
     expect(() => generateFiles(o)).toThrow();
+  });
+
+  it("supports branch trigger, bun, monorepo subdir, and Easy Mode assets", () => {
+    const branchWf = workflowOf(opts({ trigger: "branch", releaseBranch: "main" }));
+    expect((branchWf.on.push as unknown as { branches: string[] }).branches).toEqual(["main"]);
+    expect(branchWf.jobs.android.env?.TRACK).toContain("'internal'");
+
+    const bunWf = workflowOf(opts({ packageManager: "bun", buildCommand: "bun run build" }));
+    expect(bunWf.jobs.android.steps.some((s) => s.uses === "oven-sh/setup-bun@v2")).toBe(true);
+    expect(runs(bunWf, "android")).toContain("bun install --frozen-lockfile");
+
+    const monoFiles = generateFiles(opts({ subdir: "apps/web" }));
+    expect(monoFiles.map((f) => f.path)).toEqual([
+      WORKFLOW_PATH,
+      "apps/web/fastlane/Fastfile",
+      "apps/web/fastlane/metadata/android/en-US/changelogs/default.txt",
+    ]);
+    const monoWf = parse(monoFiles[0].content) as Record<string, unknown>;
+    const androidJob = (monoWf.jobs as Record<string, Record<string, unknown>>).android;
+    expect(androidJob.defaults).toEqual({ run: { "working-directory": "apps/web" } });
+
+    const assetWf = workflowOf(
+      opts({
+        assets: {
+          assetPath: "resources",
+          iconBackground: "#ffffff",
+          splashBackground: "#112233",
+          splashBackgroundDark: "#000000",
+        },
+      }),
+    );
+    expect(runs(assetWf, "android")).toContain("--assetPath resources --iconBackgroundColor '#ffffff'");
   });
 });
