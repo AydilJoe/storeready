@@ -15,25 +15,32 @@ Give [`skills/storeduo/`](skills/storeduo/SKILL.md) to your AI coding agent (Cla
 
 ## Use with an AI coding agent (recommended)
 
-The Agent Skill lives in [`skills/storeduo/`](skills/storeduo/SKILL.md) and bundles reference guides for store setup, secrets, and framework conversion.
+Installing the skill gives you the **`/storeduo` slash command** directly inside Claude Code, Cursor, Codex, and Antigravity:
+
+| Slash command | Action |
+| --- | --- |
+| `/storeduo` | Full guided setup (audit → fix blockers → Capacitor → GitHub Actions → secrets → first release) |
+| `/storeduo check` | Audit the current web project and check App Store / Google Play review readiness |
+| `/storeduo init` | Confirm App Name, App ID, platforms, trigger & icon, then generate Capacitor + GitHub Actions files |
+| `/storeduo secrets` | Walk through App Store Connect / Play Console setup, set GitHub Secrets, and verify the first build |
 
 ### Install the skill
 
-**Option A — Copy from this repo into your project or global skills folder:**
+**Option A — `npx skills` (recommended):**
+```sh
+npx skills add AydilJoe/storeready
+```
+
+**Option B — Using the `storeduo` CLI:**
+```sh
+npx storeduo install-skill --global --agent all   # installs to ~/.claude, ~/.cursor, ~/.agents
+```
+
+**Option C — Copy manually from this repo:**
 ```sh
 git clone --depth 1 https://github.com/AydilJoe/storeready.git /tmp/storeduo
 cp -R /tmp/storeduo/skills/storeduo .claude/skills/storeduo   # or ~/.claude/skills/storeduo
 ```
-*(Works with Claude Code, Cursor, Codex, Antigravity, or any tool that reads `SKILL.md`.)*
-
-**Option B — From the installed CLI:**
-```sh
-storeduo skill-path   # prints the absolute path to skills/storeduo/
-```
-
-### Prompt your agent
-Open your existing web project and ask:
-> *"Use the storeduo skill to turn this web app into an iOS and Android app with GitHub Actions auto-deploy."*
 
 ---
 
@@ -85,6 +92,7 @@ storeduo secrets --check
 | `storeduo init [options]` | Writes `capacitor.config.json`, `package.json` updates, `.github/workflows/storeduo.yml`, `fastlane/Fastfile`, and Play changelog |
 | `storeduo verify-icon <path> [--ios] [--json]` | Checks PNG signature, 1024×1024 dimensions, and alpha channel (iOS App Store rejects transparent AppIcons) |
 | `storeduo secrets [--dir <path>] [--platforms android,ios] [--check] [--json]` | Lists required GitHub Secrets; `--check` verifies which are configured via `gh secret list` (never reads values) |
+| `storeduo install-skill [--global] [--agent claude\|cursor\|agents\|all]` | Installs the `/storeduo` skill into `.claude/skills`, `.cursor/skills`, and/or `.agents/skills` |
 | `storeduo skill-path` | Prints the path to the bundled `skills/storeduo/` directory |
 
 #### Key `storeduo init` options

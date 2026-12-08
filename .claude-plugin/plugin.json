@@ -1,0 +1,6 @@
+{
+  "name": "storeduo",
+  "version": "0.2.0",
+  "description": "Wrap any existing web app with Capacitor and ship to Google Play & Apple TestFlight via GitHub Actions — without a Mac.",
+  "skills": "./skills/"
+}
