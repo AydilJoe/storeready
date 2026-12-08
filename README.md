@@ -77,6 +77,8 @@ Any Node host that runs Next.js 16. On Vercel: import the repo, set the variable
 
 ## Roadmap
 
+Next up: [Add Capacitor for me, store-review check, CI/CD and e2e](docs/plans/add-capacitor.md).
+
 1. ~~Sign in, check the app, open the pull request~~ (this version)
 2. Store keys: make the Android upload key in the browser and save every secret encrypted to the repo's public key, so storeduo's server only relays ciphertext.
 3. Run and watch builds, and explain common failures in plain words.

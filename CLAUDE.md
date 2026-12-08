@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-storeduo: a Next.js 16 site that adds a store release pipeline (GitHub Actions + fastlane) to a user's Capacitor repo through a pull request. See README.md for setup and architecture.
+storeduo: a Next.js 16 site that adds a store release pipeline (GitHub Actions + fastlane) to a user's Capacitor repo through a pull request. See README.md for setup and architecture. Current work: `docs/plans/add-capacitor.md`.
 
 ## Rules
 

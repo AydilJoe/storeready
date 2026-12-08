@@ -1,3 +1,7 @@
+# Agent notes
+
+The project rules are in `CLAUDE.md` and apply to every coding agent. Current work: `docs/plans/add-capacitor.md`.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
