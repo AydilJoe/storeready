@@ -29,7 +29,7 @@ jobs:
           ACTIONLINT_VERSION="1.7.7"
           curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
             | tar -xz -C "$RUNNER_TEMP" actionlint
-          "$RUNNER_TEMP/actionlint" "$RUNNER_TEMP/workflows"/*.yml .github/workflows/*.yml
+          "$RUNNER_TEMP/actionlint" -config-file .github/actionlint.yaml "$RUNNER_TEMP/workflows"/*.yml .github/workflows/*.yml
       - name: Verify npm package tarball
         run: |
           TARBALL=$(npm pack --silent)
