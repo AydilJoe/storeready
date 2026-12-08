@@ -114,8 +114,8 @@ describe("generateFiles", () => {
     expect(runs(workflowOf(opts({ packageManager: "yarn" })), "android")).toContain("yarn install --frozen-lockfile");
     expect(runs(workflowOf(opts({ packageManager: "yarn-berry" })), "ios")).toContain("yarn install --immutable");
     const node = (o: SetupOptions) => workflowOf(o).jobs.android.steps.find((s) => s.uses === "actions/setup-node@v7")!;
-    expect(node(opts()).with).toEqual({ "node-version": 22, cache: "npm" });
-    expect(node(opts({ packageManager: "pnpm", nodeVersion: "24" })).with).toEqual({ "node-version": 24 });
+    expect(node(opts()).with).toEqual({ "node-version": 24, cache: "npm" });
+    expect(node(opts({ packageManager: "pnpm", nodeVersion: "22" })).with).toEqual({ "node-version": 22 });
   });
 
   it("syncs committed native folders instead of adding them", () => {
@@ -163,6 +163,7 @@ describe("validateOptions", () => {
     ["a long command", { buildCommand: "x".repeat(201) }],
     ["an unknown package manager", { packageManager: "bun" as never }],
     ["an unknown Node.js", { nodeVersion: "18" as never }],
+    ["Node.js 20, which no current Capacitor CLI accepts", { nodeVersion: "20" as never }],
     ["a bad language", { playLanguage: "english" }],
     ["a path in the language", { playLanguage: "../x" }],
   ])("refuses %s", (_label, change) => {

@@ -4,6 +4,7 @@ import {
   detectPackageManager,
   hasBlockers,
   nextUsesStaticExport,
+  nodeVersionsFor,
   readCapacitorConfig,
   type RepoSnapshot,
 } from "@/lib/detect";
@@ -144,5 +145,25 @@ describe("detect", () => {
 describe("detect, version text", () => {
   it("shows Capacitor's version without the range sign", () => {
     expect(titles(good(), "ok")).toContain("Capacitor 8.0.0 found");
+  });
+});
+
+describe("Node.js for the Capacitor CLI", () => {
+  it("needs 24 for Capacitor 9 and for unreadable ranges", () => {
+    expect(nodeVersionsFor("^9.1.1")).toEqual(["24"]);
+    expect(nodeVersionsFor("latest")).toEqual(["24"]);
+    expect(nodeVersionsFor(undefined)).toEqual(["24"]);
+  });
+
+  it("allows 22 for Capacitor 8 and older", () => {
+    expect(nodeVersionsFor("~8.3.0")).toEqual(["22", "24"]);
+    expect(nodeVersionsFor("7.6.11")).toEqual(["22", "24"]);
+  });
+
+  it("suggests the newest allowed version", () => {
+    expect(detect(good()).nodeVersions).toEqual(["22", "24"]);
+    expect(detect(good()).suggested.nodeVersion).toBe("24");
+    const nine = good({ packageJson: pkg({ scripts: { build: "x" }, dependencies: { "@capacitor/core": "^9.1.1" }, devDependencies: { "@capacitor/cli": "^9.1.1", "@capacitor/assets": "^4.0.0" } }) });
+    expect(detect(nine).nodeVersions).toEqual(["24"]);
   });
 });

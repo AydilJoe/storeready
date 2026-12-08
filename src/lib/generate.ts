@@ -14,7 +14,8 @@ export interface SetupOptions {
   /** One shell line that builds the web app into the Capacitor webDir. */
   buildCommand: string;
   packageManager: PackageManager;
-  nodeVersion: "20" | "22" | "24";
+  /** Capacitor 9 needs Node.js 24, Capacitor 8 needs 22 (its CLI refuses older). */
+  nodeVersion: "22" | "24";
   /** android/ is committed to the repo: sync it instead of generating it. */
   androidCommitted: boolean;
   /** ios/ is committed to the repo: sync it instead of generating it. */
@@ -37,7 +38,7 @@ export function defaultOptions(): SetupOptions {
     ios: true,
     buildCommand: "npm run build",
     packageManager: "npm",
-    nodeVersion: "22",
+    nodeVersion: "24",
     androidCommitted: false,
     iosCommitted: false,
     playLanguage: "en-US",
@@ -63,7 +64,7 @@ export function validateOptions(o: SetupOptions): string[] {
   // a build command means.
   if (cmd.includes("${{")) errors.push("The build command can't contain ${{ … }}.");
   if (!["npm", "pnpm", "yarn", "yarn-berry"].includes(o.packageManager)) errors.push("Unknown package manager.");
-  if (!["20", "22", "24"].includes(o.nodeVersion)) errors.push("Node.js must be 20, 22 or 24.");
+  if (!["22", "24"].includes(o.nodeVersion)) errors.push("Node.js must be 22 or 24.");
   if (!/^[a-z]{2,3}(-[A-Z]{2})?$/.test(o.playLanguage ?? "")) errors.push("The Play language must look like en-US.");
   return errors;
 }

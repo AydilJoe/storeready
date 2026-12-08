@@ -27,6 +27,8 @@ export default function SetupForm(props: {
   owner: string;
   repo: string;
   initial: SetupOptions;
+  /** Node.js versions the repo's Capacitor accepts. */
+  nodeVersions: SetupOptions["nodeVersion"][];
   blocked: boolean;
   canPush: boolean;
 }) {
@@ -115,10 +117,15 @@ export default function SetupForm(props: {
               value={o.nodeVersion}
               onChange={(e) => set("nodeVersion", e.target.value as SetupOptions["nodeVersion"])}
             >
-              <option value="20">20</option>
-              <option value="22">22</option>
-              <option value="24">24</option>
+              {props.nodeVersions.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
             </select>
+            {props.nodeVersions.length === 1 && (
+              <span className="hint">Your Capacitor version needs Node.js {props.nodeVersions[0]}.</span>
+            )}
           </label>
         </div>
 

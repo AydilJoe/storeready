@@ -37,6 +37,8 @@ export interface Detection {
   version?: string;
   packageManager: PackageManager;
   hasBuildScript: boolean;
+  /** Node.js versions the repo's Capacitor CLI accepts, newest last. */
+  nodeVersions: SetupOptions["nodeVersion"][];
   findings: Finding[];
   /** Options the setup form starts from. */
   suggested: SetupOptions;
@@ -118,6 +120,8 @@ export function detect(s: RepoSnapshot): Detection {
 
   const p = pkg ?? {};
   const capacitorVersion = dep(p, "@capacitor/core") ?? dep(p, "@capacitor/cli");
+  const nodeVersions = nodeVersionsFor(dep(p, "@capacitor/cli") ?? capacitorVersion);
+  suggested.nodeVersion = nodeVersions[nodeVersions.length - 1];
   const cap = s.capacitorConfig ? readCapacitorConfig(s.capacitorConfig) : {};
 
   if (!s.capacitorConfig || !capacitorVersion) {
@@ -279,9 +283,20 @@ export function detect(s: RepoSnapshot): Detection {
     version,
     packageManager,
     hasBuildScript,
+    nodeVersions,
     findings,
     suggested,
   };
+}
+
+/**
+ * The Capacitor CLI exits on a Node.js older than its engines field:
+ * 9 needs 24, 8 needs 22, 7 needs 20 (so 22 or 24 here). An unreadable
+ * range, such as "latest", means the newest Capacitor.
+ */
+export function nodeVersionsFor(capacitorRange: string | undefined): SetupOptions["nodeVersion"][] {
+  const major = Number(capacitorRange?.match(/\d+/)?.[0]);
+  return Number.isFinite(major) && major <= 8 ? ["22", "24"] : ["24"];
 }
 
 export function hasBlockers(d: Detection): boolean {

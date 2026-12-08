@@ -84,6 +84,7 @@ export default async function RepoSetup(props: PageProps<"/repos/[owner]/[repo]"
         owner={owner}
         repo={repo}
         initial={detection.suggested}
+        nodeVersions={detection.nodeVersions}
         blocked={detection.findings.some((f) => f.level === "blocker")}
         canPush={info.canPush}
       />
