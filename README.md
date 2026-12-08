@@ -2,19 +2,67 @@
 
 **CLI + Agent Skill** to wrap any existing web app with Capacitor and ship it to the Apple App Store (TestFlight) and Google Play from GitHub Actions — without a Mac.
 
-Give the `skills/storeduo` skill to your AI coding agent (Claude Code, Cursor, Codex, Antigravity, etc.) on any existing web project. The agent audits the repo, fixes blockers, runs `storeduo init` to generate the tested CI/Fastlane files, walks you through one-time store & GitHub Secrets setup, and leaves you with automatic releases on every future change.
+Give [`skills/storeduo/`](skills/storeduo/SKILL.md) to your AI coding agent (Claude Code, Cursor, Codex, Antigravity, etc.) on any existing web project. Once set up, every future release builds, signs, and uploads automatically on GitHub Actions.
 
-## Quick start (CLI)
+## How it works
+
+1. **Audit:** `storeduo check --json` classifies your web project, checks for server-only blockers (e.g. Next.js API routes / Server Actions), and flags App Store & Google Play review items (Apple 4.2, privacy policy, account deletion, IAP, offline fallback).
+2. **Wrap & generate:** `storeduo init` adds Capacitor (`capacitor.config.json`, `package.json` dependencies) and generates a smoke-tested `.github/workflows/storeduo.yml`, `fastlane/Fastfile`, and Play release notes.
+3. **One-time store & secrets setup:** Your agent guides you through App Store Connect, Google Play Console, and uploading the required GitHub Secrets via `gh secret set`, verified with `storeduo secrets --check`.
+4. **Auto-deploy forever:** Push a `v*` tag (or push to `main` if using `--trigger branch`) and GitHub Actions builds and uploads signed `.aab` and `.ipa` releases automatically.
+
+---
+
+## Use with an AI coding agent (recommended)
+
+The Agent Skill lives in [`skills/storeduo/`](skills/storeduo/SKILL.md) and bundles reference guides for store setup, secrets, and framework conversion.
+
+### Install the skill
+
+**Option A — Copy from this repo into your project or global skills folder:**
+```sh
+git clone --depth 1 https://github.com/AydilJoe/storeready.git /tmp/storeduo
+cp -R /tmp/storeduo/skills/storeduo .claude/skills/storeduo   # or ~/.claude/skills/storeduo
+```
+*(Works with Claude Code, Cursor, Codex, Antigravity, or any tool that reads `SKILL.md`.)*
+
+**Option B — From the installed CLI:**
+```sh
+storeduo skill-path   # prints the absolute path to skills/storeduo/
+```
+
+### Prompt your agent
+Open your existing web project and ask:
+> *"Use the storeduo skill to turn this web app into an iOS and Android app with GitHub Actions auto-deploy."*
+
+---
+
+## Install & run the CLI
+
+Requires **Node.js >= 20.9**. Zero runtime dependencies.
 
 ```sh
-# 1. Audit any web app (or a monorepo subfolder with --dir apps/web)
-npx storeduo check --json
+# Once published on npm:
+npx storeduo --help
+
+# Or install directly from this repo:
+git clone https://github.com/AydilJoe/storeready.git
+cd storeready
+npm install && npm run build && npm link
+storeduo --help
+```
+
+### Quick start
+
+```sh
+# 1. Audit any web app (pass --dir apps/web for a monorepo)
+storeduo check --json
 
 # 2. Validate a 1024x1024 PNG app icon
-npx storeduo verify-icon path/to/icon.png --ios
+storeduo verify-icon path/to/icon.png --ios
 
 # 3. Generate Capacitor config + GitHub Actions workflow + Fastlane Fastfile
-npx storeduo init \
+storeduo init \
   --app-id com.yourname.yourapp \
   --app-name "Your App" \
   --web-dir dist \
@@ -22,39 +70,66 @@ npx storeduo init \
   --trigger tag \
   --icon path/to/icon.png
 
-# 4. Check which GitHub Secrets are still missing
-npx storeduo secrets --check
+# 4. Install Capacitor & update your lockfile
+npm install
+
+# 5. Verify GitHub Secrets are configured
+storeduo secrets --check
 ```
 
-### Release triggers
-- `--trigger tag` *(default)*: builds and uploads on every `v*` tag (`git tag v1.0.0 && git push origin v1.0.0`) or manual **Actions → Store release → Run workflow**.
-- `--trigger branch --branch main`: auto-deploys to Google Play **Internal testing** and **TestFlight** on every push to `main`.
+### CLI reference
 
-## Install the Agent Skill
+| Command | What it does |
+| --- | --- |
+| `storeduo check [--dir <path>] [--json]` | Scans the project, classifies framework & `webDir`, reports blockers and store-review warnings |
+| `storeduo init [options]` | Writes `capacitor.config.json`, `package.json` updates, `.github/workflows/storeduo.yml`, `fastlane/Fastfile`, and Play changelog |
+| `storeduo verify-icon <path> [--ios] [--json]` | Checks PNG signature, 1024×1024 dimensions, and alpha channel (iOS App Store rejects transparent AppIcons) |
+| `storeduo secrets [--dir <path>] [--platforms android,ios] [--check] [--json]` | Lists required GitHub Secrets; `--check` verifies which are configured via `gh secret list` (never reads values) |
+| `storeduo skill-path` | Prints the path to the bundled `skills/storeduo/` directory |
 
-The skill lives in [`skills/storeduo/`](skills/storeduo/SKILL.md) and is included in the npm package (`npx storeduo skill-path` prints its path):
+#### Key `storeduo init` options
+- `--dir <path>`: Target app directory (default `.`). For monorepos (e.g. `--dir apps/web`), `.github/workflows/storeduo.yml` is written at the git root with `working-directory: apps/web`.
+- `--trigger tag | branch`:
+  - `tag` *(default)*: releases on `v*` tags (`git tag v1.0.0 && git push origin v1.0.0`) or manual **Actions → Store release → Run workflow**.
+  - `branch`: auto-deploys on every push to `--branch <name>` (default `main`) to **Google Play Internal testing** and **TestFlight**.
+- `--platforms android,ios`: Target `android`, `ios`, or both (default `android,ios`).
+- `--icon <path>`: Copies a validated 1024×1024 PNG to `assets/logo.png` (or `resources/logo.png` if `assets/` already holds website files) and configures `@capacitor/assets`.
+- `--build-cmd "<cmd>"` & `--web-dir <dir>`: Override auto-detection for any custom or non-JS static build.
+- `--dry-run`, `--force`, `--json`: Preview changes, overwrite existing files, or emit machine-readable JSON.
 
-- **Claude Code / Cursor / Codex / Antigravity:** Copy or symlink `skills/storeduo` into your project or global skills directory (e.g. `.claude/skills/storeduo/` or `~/.claude/skills/storeduo/`).
-- Once installed, ask your agent: *"Use the storeduo skill to turn this web app into an iOS and Android app with GitHub Actions auto-deploy."*
+---
+
+## Required GitHub Secrets
+
+Run `storeduo secrets --check` to see which secrets your workflow needs. See [`skills/storeduo/references/secrets.md`](skills/storeduo/references/secrets.md) and [`skills/storeduo/references/store-setup.md`](skills/storeduo/references/store-setup.md) for step-by-step setup instructions.
+
+| Platform | Secrets |
+| --- | --- |
+| **Android** (5) | `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, `PLAY_SERVICE_ACCOUNT_JSON` |
+| **iOS** (3) | `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` |
+
+---
 
 ## Supported projects
 
 - **Frameworks with static output:** Vite (React, Vue, Lovable, Bolt, v0, Replit), Next.js (`output: "export"`), Astro, Nuxt (`generate`), SvelteKit (`adapter-static`), Angular, Create React App, Vue CLI, Eleventy, Hugo, Jekyll, and plain HTML/CSS/JS.
-- **Monorepos:** Pass `--dir apps/web` — the workflow is placed at the git root with `working-directory: apps/web`.
-- **Package managers:** npm, pnpm, Yarn (v1 & Berry, excluding PnP), Bun, or custom non-JS builds.
-- **Server-only apps (`needs-server`):** Next.js API routes/Server Actions/SSR, Django, Rails, Laravel, Express, etc. are detected with exact file blockers so your agent can separate the static frontend from the hosted API.
+- **Monorepos:** Supported via `--dir <subdir>`.
+- **Package managers:** npm, pnpm, Yarn (v1 & Berry, excluding Plug'n'Play), Bun, or custom non-JS builds (`--pm none`).
+- **Server-only apps (`needs-server`):** Next.js API routes / Server Actions / middleware / SSR, Django, Rails, Laravel, Express, Fastify, etc. are detected with exact file blockers so your agent can point the static frontend at a hosted backend.
 
-## Development
+---
+
+## Development & CI
 
 ```sh
 npm install
-npm test            # vitest unit + CLI integration tests
-npm run typecheck   # tsc --noEmit
-npm run build       # compile src/ -> dist/
-npm run lint:workflows
+npm test                # vitest unit + CLI integration + Skill integrity tests
+npm run typecheck       # tsc --noEmit
+npm run build           # compile src/ -> dist/
+npm run lint:workflows  # emit 12 generated workflow variants for actionlint
 ```
 
-## Architecture
+CI (`.github/workflows/ci.yml`) runs tests, typecheck, build, `actionlint` over all emitted workflow variants, and a clean `npm pack` tarball smoke test. Smoke builds (`.github/workflows/smoke.yml`) run the compiled CLI against real fixture apps (`vite-react`, `plain-html`, `monorepo-web`) and verify signed `.aab` bundles with `jarsigner -verify`.
 
 | Path | Role |
 | --- | --- |
