@@ -1,12 +1,12 @@
 // Builds the files storeduo writes to a user's repo: a GitHub Actions
-// workflow, a fastlane Fastfile and the Play "What's new" text.
+// release workflow, optional PR CI workflow, a fastlane Fastfile, and the
+// Play "What's new" text.
 //
 // Pure: no I/O, so tests, the CLI and any future tool produce identical bytes.
-// The workflow is the one in the "Ship a Capacitor app to the App Store and
-// Google Play from GitHub" guide, trimmed down from Duitful's release pipeline.
+// Hardened from Duitful's production Capacitor release pipeline.
 
 export type PackageManager = "npm" | "pnpm" | "yarn" | "yarn-berry" | "bun" | "none";
-export type ReleaseTrigger = "tag" | "branch";
+export type ReleaseTrigger = "tag" | "branch" | "cadence";
 
 export interface EasyModeAssets {
   assetPath: "assets" | "resources";
@@ -29,14 +29,22 @@ export interface SetupOptions {
   iosCommitted: boolean;
   /** Play Console default language, used for the release notes folder. */
   playLanguage: string;
-  /** When releases run: on v* tags (default) or on push to a branch. */
+  /**
+   * When releases run:
+   * - "tag" (default): on v* tags or manual Run workflow
+   * - "branch": on every push to releaseBranch
+   * - "cadence": Duitful-style — auto-release on minor version bumps, weekly
+   *   schedule for patch bumps, v* tags, plus auto-tagging so nothing ships twice
+   */
   trigger?: ReleaseTrigger;
-  /** Branch name when trigger === "branch" (default "main"). */
+  /** Branch name when trigger is "branch" or "cadence" (default "main"). */
   releaseBranch?: string;
   /** Optional relative subfolder for monorepos (e.g. "apps/web"). */
   subdir?: string;
   /** Optional Easy Mode @capacitor/assets configuration. */
   assets?: EasyModeAssets;
+  /** Also emit a PR / main CI workflow (.github/workflows/storeduo-ci.yml). */
+  ci?: boolean;
 }
 
 export interface SecretSpec {
@@ -46,6 +54,7 @@ export interface SecretSpec {
 }
 
 export const WORKFLOW_PATH = ".github/workflows/storeduo.yml";
+export const CI_WORKFLOW_PATH = ".github/workflows/storeduo-ci.yml";
 export const FASTFILE_PATH = "fastlane/Fastfile";
 export const FASTLANE_VERSION = "2.242.0";
 
@@ -140,7 +149,7 @@ export function requiredSecrets(o: Pick<SetupOptions, "android" | "ios">): Secre
       {
         name: "ASC_KEY_P8",
         platform: "ios",
-        description: "Full contents of the App Store Connect AuthKey_*.p8 file",
+        description: "Contents of AuthKey_*.p8 (raw PEM or base64-encoded)",
       },
     );
   }
@@ -168,10 +177,10 @@ export function validateOptions(o: SetupOptions): string[] {
     errors.push("The Play language must look like en-US.");
   }
   const trigger = o.trigger ?? "tag";
-  if (trigger !== "tag" && trigger !== "branch") {
-    errors.push('Trigger must be "tag" or "branch".');
+  if (trigger !== "tag" && trigger !== "branch" && trigger !== "cadence") {
+    errors.push('Trigger must be "tag", "branch", or "cadence".');
   }
-  if (trigger === "branch") {
+  if (trigger === "branch" || trigger === "cadence") {
     const branch = o.releaseBranch ?? "main";
     if (!BRANCH_RE.test(branch) || branch.includes("..") || branch.startsWith("/") || branch.endsWith("/")) {
       errors.push("Invalid release branch name.");
@@ -209,6 +218,7 @@ export function generateFiles(o: SetupOptions): GeneratedFile[] {
   if (problems.length) throw new Error(problems.join(" "));
   const subdir = o.subdir || undefined;
   const files: GeneratedFile[] = [{ path: WORKFLOW_PATH, content: workflow(o) }];
+  if (o.ci) files.push({ path: CI_WORKFLOW_PATH, content: ciWorkflow(o) });
   if (o.ios) files.push({ path: fastfilePath(subdir), content: FASTFILE });
   if (o.android) files.push({ path: changelogPath(o.playLanguage, subdir), content: "Bug fixes and improvements.\n" });
   return files;
@@ -269,12 +279,12 @@ const READ_APP_ID = `      # The app ID lives only in capacitor.config.json (or 
           test -n "$ID" || { echo "::error::No appId in the Capacitor config"; exit 1; }
           echo "APP_ID=$ID" >> "$GITHUB_ENV"`;
 
-function assetsCommand(o: SetupOptions, platform: "android" | "ios"): string {
+function assetsSteps(o: SetupOptions, platform: "android" | "ios"): string {
   if (!o.assets) {
-    return `npx --yes @capacitor/assets generate --${platform}`;
+    return `          npx --yes @capacitor/assets generate --${platform}`;
   }
   const a = o.assets;
-  return [
+  const cmd = [
     `npx --yes @capacitor/assets generate --${platform}`,
     `--assetPath ${a.assetPath}`,
     `--iconBackgroundColor '${a.iconBackground}'`,
@@ -282,6 +292,14 @@ function assetsCommand(o: SetupOptions, platform: "android" | "ios"): string {
     `--splashBackgroundColor '${a.splashBackground}'`,
     `--splashBackgroundColorDark '${a.splashBackgroundDark}'`,
   ].join(" ");
+  // @capacitor/assets exits 0 even when it finds no icons; fail loudly instead
+  // of silently shipping Capacitor's placeholder icon.
+  return `          set -o pipefail
+          ${cmd} 2>&1 | tee "$RUNNER_TEMP/assets-${platform}.log"
+          grep -q "CREATE ${platform} icon" "$RUNNER_TEMP/assets-${platform}.log" || {
+            echo "::error::@capacitor/assets wrote no ${platform} icon — check ${a.assetPath}/logo.png."
+            exit 1
+          }`;
 }
 
 function webAndNative(o: SetupOptions, platform: "android" | "ios"): string {
@@ -291,65 +309,178 @@ function webAndNative(o: SetupOptions, platform: "android" | "ios"): string {
   return `      - name: ${title}
         run: |
           ${o.buildCommand.trim()}${add}
-          ${assetsCommand(o, platform)}
+${assetsSteps(o, platform)}
           npx cap sync ${platform}`;
+}
+
+function usesPrepareJob(o: SetupOptions): boolean {
+  const trigger = o.trigger ?? "tag";
+  return trigger === "tag" || trigger === "cadence";
 }
 
 function workflow(o: SetupOptions): string {
   const trigger = o.trigger ?? "tag";
   const branch = o.releaseBranch ?? "main";
+  const pkgPath = o.subdir ? `${o.subdir}/package.json` : "package.json";
   const inputs: string[] = [];
+
   if (o.android && o.ios) {
     inputs.push(`      android:
-        description: "Build Android"
+        description: "Build Android (.aab)"
         type: boolean
         default: true
       ios:
-        description: "Build iOS"
+        description: "Build iOS (.ipa)"
         type: boolean
         default: true`);
   }
   if (o.android) {
     inputs.push(`      play_track:
-        description: "Google Play track (none = only build the .aab)"
+        description: "Google Play track (none = only build the .aab artifact)"
         type: choice
         default: internal
         options: [none, internal, alpha, beta, production]`);
   }
+  if (o.ios) {
+    inputs.push(`      ios_lane:
+        description: "iOS lane (build-only needs no Apple account — emits unsigned IPA for AltStore)"
+        type: choice
+        default: testflight
+        options: [build-only, signed-ipa, testflight]`);
+  }
+  if (trigger === "cadence") {
+    inputs.push(`      mark_released:
+        description: "Only tag the current version on ${branch} as released (build nothing)"
+        type: boolean
+        default: false`);
+  }
+
   const dispatch = inputs.length
     ? `  workflow_dispatch:         # or Actions -> Store release -> Run workflow
     inputs:
 ${inputs.join("\n")}`
     : `  workflow_dispatch:         # or Actions -> Store release -> Run workflow`;
 
-  const pushTrigger =
-    trigger === "branch"
-      ? `  push:\n    branches: ["${branch}"]`
-      : `  push:\n    tags: ["v*"]            # git tag v1.2.0 && git push origin v1.2.0`;
-
-  const headerComment =
-    trigger === "branch"
-      ? `# Made by storeduo. Builds, signs and uploads the app on every push to ${branch}.`
-      : `# Made by storeduo. Builds, signs and uploads the app on every v* tag.`;
+  let triggerBlock: string;
+  let headerComment: string;
+  if (trigger === "branch") {
+    triggerBlock = `  push:\n    branches: ["${branch}"]`;
+    headerComment = `# Made by storeduo. Builds, signs and uploads the app on every push to ${branch}.`;
+  } else if (trigger === "cadence") {
+    triggerBlock = `  push:
+    tags: ["v*"]
+    branches: ["${branch}"]
+    paths: ["${pkgPath}"]
+  schedule:
+    - cron: "17 3 * * 2"     # Weekly on Tuesday 03:17 UTC for patch bumps`;
+    headerComment = `# Made by storeduo. Duitful-style release cadence: minor bumps on ${branch} ship immediately, patch bumps ship weekly, and v* tags ship on demand.`;
+  } else {
+    triggerBlock = `  push:\n    tags: ["v*"]            # git tag v1.2.0 && git push origin v1.2.0`;
+    headerComment = `# Made by storeduo. Builds, signs and uploads the app on every v* tag.`;
+  }
 
   const jobs: string[] = [];
+  if (usesPrepareJob(o)) jobs.push(prepareJob(o));
   if (o.android) jobs.push(androidJob(o));
   if (o.ios) jobs.push(iosJob(o));
+  if (trigger === "cadence") jobs.push(tagJob(o));
 
   return `${headerComment}
 name: Store release
 
 on:
-${pushTrigger}
+${triggerBlock}
 ${dispatch}
+
+concurrency:
+  group: storeduo-\${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
 ${jobs.join("\n\n")}
 `;
 }
 
-function jobIf(o: SetupOptions, platform: "android" | "ios"): string {
-  return o.android && o.ios ? `\n    if: github.event_name != 'workflow_dispatch' || inputs.${platform}` : "";
+function prepareJob(o: SetupOptions): string {
+  const trigger = o.trigger ?? "tag";
+  const pkgPath = o.subdir ? `${o.subdir}/package.json` : "package.json";
+  const cadenceLogic =
+    trigger === "cadence"
+      ? `
+          # Automatic runs ship only a version that is not tagged yet. A push to
+          # the release branch needs a new minor version; patch bumps wait for
+          # the weekly scheduled run.
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || { [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ]; }; then
+            if [ -n "$(git ls-remote --tags origin "refs/tags/v$version")" ]; then
+              echo "v$version is already tagged, nothing to release."
+              release=false
+            elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
+              before=""
+              if git fetch -q --depth=1 origin "$BEFORE_SHA" 2>/dev/null; then
+                before=$(git show "$BEFORE_SHA:${pkgPath}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).version||'')}catch{}})")
+              fi
+              if [ -n "$before" ] && [ "\${before%.*}" = "\${version%.*}" ]; then
+                echo "Version $before -> $version is a patch bump: waits for the weekly scheduled release."
+                release=false
+              fi
+            fi
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] && [ "$MARK_ONLY" = "true" ]; then
+            echo "Only marking v$version as released: skipping builds."
+            release=false
+          fi`
+      : "";
+
+  const envBlock =
+    trigger === "cadence"
+      ? `
+        env:
+          BEFORE_SHA: \${{ github.event.before }}
+          MARK_ONLY: \${{ inputs.mark_released }}`
+      : "";
+
+  return `  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: \${{ steps.v.outputs.version }}
+      release: \${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+      # package.json is the single source of truth for the release version.
+      - name: Check version and release trigger
+        id: v${envBlock}
+        run: |
+          version=$(node -p "require('./${pkgPath}').version || ''")
+          test -n "$version" || { echo "::error::No version in ${pkgPath}"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "${pkgPath} version: $version"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match ${pkgPath} ($version). Retag as v$version or bump ${pkgPath}."
+            exit 1
+          fi
+          release=true${cadenceLogic}
+          echo "release=$release" >> "$GITHUB_OUTPUT"`;
+}
+
+function jobHeader(o: SetupOptions, platform: "android" | "ios"): string {
+  const needsPrepare = usesPrepareJob(o);
+  const lines: string[] = [];
+  if (needsPrepare) lines.push(`    needs: prepare`);
+
+  const conds: string[] = [];
+  if (needsPrepare) conds.push(`needs.prepare.outputs.release == 'true'`);
+  if (o.android && o.ios) conds.push(`(github.event_name != 'workflow_dispatch' || inputs.${platform})`);
+
+  if (conds.length === 1) {
+    lines.push(`    if: ${conds[0].replace(/^\((.*)\)$/, "$1")}`);
+  } else if (conds.length > 1) {
+    lines.push(`    if: ${conds.join(" && ")}`);
+  }
+  return lines.length ? `\n${lines.join("\n")}` : "";
 }
 
 function jobDefaults(o: SetupOptions): string {
@@ -362,9 +493,12 @@ function androidJob(o: SetupOptions): string {
   const aabArtifactPath = subdir
     ? `${subdir}/android/app/build/outputs/bundle/release/app-release.aab`
     : "android/app/build/outputs/bundle/release/app-release.aab";
+  const mappingArtifactPath = subdir
+    ? `${subdir}/android/app/build/outputs/mapping/release/mapping.txt`
+    : "android/app/build/outputs/mapping/release/mapping.txt";
   const defaultTrack = (o.trigger ?? "tag") === "branch" ? "internal" : "production";
 
-  return `  android:${jobIf(o, "android")}
+  return `  android:${jobHeader(o, "android")}
     runs-on: ubuntu-latest
     timeout-minutes: 40${jobDefaults(o)}
     env:
@@ -376,6 +510,56 @@ ${nodeSetup(o)}
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+
+      # Fails in seconds with a readable list instead of 10 minutes into Gradle.
+      - name: Check signing secrets are present
+        env:
+          KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ]   || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ]         || missing="$missing ANDROID_KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ]      || missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repo secret(s):$missing"
+            exit 1
+          fi
+
+      # Decode and open the keystore before spending minutes building.
+      - name: Verify the signing keystore
+        env:
+          KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          PW=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\\r\\n')
+          ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\\r\\n')
+          KEYPW=$(printf '%s' "$KEY_PASSWORD" | tr -d '\\r\\n')
+          ks="$RUNNER_TEMP/upload.keystore"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$ks"
+          test -s "$ks" || { echo "::error::ANDROID_KEYSTORE_BASE64 decoded to an empty file"; exit 1; }
+          if ! keytool -list -keystore "$ks" -storepass "$PW" > /dev/null 2>&1; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD does not open the keystore."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$ks" -storepass "$PW" -alias "$ALIAS" > /dev/null 2>&1; then
+            echo "::error::Keystore opens, but has no alias matching ANDROID_KEY_ALIAS."
+            exit 1
+          fi
+          type=$(keytool -list -keystore "$ks" -storepass "$PW" | sed -n 's/^Keystore type: //p')
+          if [ "$type" = "PKCS12" ] && [ "$KEYPW" != "$PW" ]; then
+            echo "::error::PKCS12 keystores use one password: set ANDROID_KEY_PASSWORD equal to ANDROID_KEYSTORE_PASSWORD."
+            exit 1
+          fi
+          echo "Keystore ($type) opens; key '$ALIAS' found."
+
 ${install(o)}
 
 ${READ_APP_ID}
@@ -391,57 +575,93 @@ ${webAndNative(o, "android")}
           CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))
           sed -i -E "s/versionCode [0-9]+/versionCode $CODE/; s/versionName \\"[^\\"]*\\"/versionName \\"$VERSION\\"/" app/build.gradle
           grep -E "versionCode|versionName" app/build.gradle
+          echo "ANDROID_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
 
       - name: Build the signed bundle
         working-directory: ${androidDir}
         env:
-          KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.keystore"
-          ./gradlew :app:bundleRelease --no-daemon \\
+          PW=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\\r\\n')
+          ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\\r\\n')
+          KEYPW=$(printf '%s' "$KEY_PASSWORD" | tr -d '\\r\\n')
+          ./gradlew :app:bundleRelease --no-daemon --console=plain \\
             -Pandroid.injected.signing.store.file="$RUNNER_TEMP/upload.keystore" \\
-            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \\
-            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \\
-            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            -Pandroid.injected.signing.store.password="$PW" \\
+            -Pandroid.injected.signing.key.alias="$ALIAS" \\
+            -Pandroid.injected.signing.key.password="$KEYPW"
 
-      # Fails here if the bundle is not signed, and prints the certificate's
-      # SHA-256 to compare with the upload key in Play Console.
+      # jarsigner exits 0 even for an unsigned bundle, so check its output.
       - name: Check the bundle is signed
         run: |
           AAB=android/app/build/outputs/bundle/release/app-release.aab
-          jarsigner -verify "$AAB" | grep -q "jar verified" || { echo "::error::The bundle is not signed"; exit 1; }
+          test -f "$AAB" || { echo "::error::$AAB was not produced"; exit 1; }
+          out=$(jarsigner -verify "$AAB" 2>&1 || true)
+          echo "$out" | head -5
+          if ! echo "$out" | grep -q "jar verified" || echo "$out" | grep -qi "unsigned"; then
+            echo "::error::The bundle is not signed"
+            exit 1
+          fi
           keytool -printcert -jarfile "$AAB" | grep -E "Owner|SHA256"
+          ls -lh "$AAB"
 
       - uses: actions/upload-artifact@v7
         with:
           name: app-release-aab
+          retention-days: 30
+          if-no-files-found: error
           path: ${aabArtifactPath}
 
+      - name: Upload the R8 mapping file
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-release-mapping
+          retention-days: 30
+          if-no-files-found: ignore
+          path: ${mappingArtifactPath}
+
+      - name: Prepare Google Play upload
+        id: play
+        env:
+          PLAY_JSON: \${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ "$TRACK" = "none" ]; then echo "Play upload not requested."; exit 0; fi
+          if [ -z "$PLAY_JSON" ]; then
+            echo "::warning::PLAY_SERVICE_ACCOUNT_JSON is not set; skipping Google Play upload. Download the app-release-aab artifact to upload manually."
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play.json"
+          node -e "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'))" "$RUNNER_TEMP/play.json" \\
+            || { echo "::error::PLAY_SERVICE_ACCOUNT_JSON is not valid JSON."; exit 1; }
+          echo "ready=1" >> "$GITHUB_OUTPUT"
+
       - uses: ruby/setup-ruby@v1
-        if: env.TRACK != 'none'
+        if: steps.play.outputs.ready == '1'
         with:
           ruby-version: "3.3"
 
       - name: Upload to Google Play
-        if: env.TRACK != 'none'
-        env:
-          PLAY_JSON: \${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        if: steps.play.outputs.ready == '1'
         run: |
-          printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play.json"
           gem install fastlane -v ${FASTLANE_VERSION} --no-document
+          mapping=android/app/build/outputs/mapping/release/mapping.txt
+          extra=()
+          [ -f "$mapping" ] && extra+=("mapping:$mapping")
           fastlane run upload_to_play_store \\
             package_name:"$APP_ID" \\
             json_key:"$RUNNER_TEMP/play.json" \\
             aab:android/app/build/outputs/bundle/release/app-release.aab \\
+            "\${extra[@]}" \\
             track:"$TRACK" \\
             release_status:completed \\
             metadata_path:fastlane/metadata/android \\
             skip_upload_metadata:true \\
             skip_upload_images:true \\
             skip_upload_screenshots:true
+          echo "Published Android versionCode $ANDROID_VERSION_CODE to Google Play ($TRACK)." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Delete the keys
         if: always()
@@ -449,21 +669,54 @@ ${webAndNative(o, "android")}
 }
 
 function iosJob(o: SetupOptions): string {
-  return `  ios:${jobIf(o, "ios")}
+  const subdir = o.subdir || undefined;
+  const unsignedIpaPath = subdir ? `${subdir}/build/App-unsigned.ipa` : "build/App-unsigned.ipa";
+  const signedIpaPath = subdir ? `${subdir}/build/App.ipa` : "build/App.ipa";
+  const dsymPath = subdir ? `${subdir}/build/*.dSYM.zip` : "build/*.dSYM.zip";
+
+  return `  ios:${jobHeader(o, "ios")}
     runs-on: xcode-27
     timeout-minutes: 60${jobDefaults(o)}
     env:
       LANG: en_US.UTF-8      # fastlane refuses to run without a UTF-8 locale
       LC_ALL: en_US.UTF-8
+      FASTLANE_SKIP_UPDATE_CHECK: "1"
+      FASTLANE_HIDE_CHANGELOG: "1"
+      FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: "120"
+      IOS_LANE: \${{ inputs.ios_lane || 'testflight' }}
     steps:
       - uses: actions/checkout@v7
 ${nodeSetup(o)}
 
       - name: Pick the newest stable Xcode
         run: |
-          XCODE=$(printf '%s\\n' /Applications/Xcode_*.app | grep -viE 'beta|_rc' | sort -V | tail -1)
+          XCODE=$(printf '%s\\n' /Applications/Xcode_*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "::error::No stable Xcode found on this runner"; exit 1; fi
           sudo xcode-select -s "$XCODE/Contents/Developer"
+          MAJOR=$(xcodebuild -version | head -1 | sed -E 's/Xcode ([0-9]+).*/\\1/')
           xcodebuild -version
+          if [ "$MAJOR" -lt 27 ]; then
+            echo "::error::Xcode $MAJOR is below the App Store minimum (27, ITMS-90725)."
+            exit 1
+          fi
+
+      # Fails in seconds instead of 15 minutes into fastlane. Skipped for
+      # build-only, which needs no Apple Developer account.
+      - name: Check signing secrets are present
+        if: env.IOS_LANE != 'build-only'
+        env:
+          ASC_KEY_ID: \${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: \${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: \${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=""
+          [ -n "$ASC_KEY_ID" ]    || missing="$missing ASC_KEY_ID"
+          [ -n "$ASC_ISSUER_ID" ] || missing="$missing ASC_ISSUER_ID"
+          [ -n "$ASC_KEY_P8" ]    || missing="$missing ASC_KEY_P8"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repo secret(s):$missing"
+            exit 1
+          fi
 
 ${install(o)}
 
@@ -483,52 +736,242 @@ ${webAndNative(o, "ios")}
         with:
           ruby-version: "3.3"
 
+      - name: Install fastlane
+        run: gem install fastlane -v ${FASTLANE_VERSION} --no-document
+
+      - name: Build unsigned IPA (no Apple account needed)
+        if: env.IOS_LANE == 'build-only'
+        run: fastlane ios build_only
+
+      - name: Upload unsigned IPA (AltStore sideloading)
+        if: env.IOS_LANE == 'build-only'
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-unsigned-ipa
+          retention-days: 14
+          if-no-files-found: error
+          path: ${unsignedIpaPath}
+
       - name: Build, sign and upload to TestFlight
+        if: env.IOS_LANE == 'testflight'
         env:
           ASC_KEY_ID: \${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: \${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: \${{ secrets.ASC_KEY_P8 }}
+        run: fastlane ios release_build
+
+      - name: Build and sign IPA (no upload)
+        if: env.IOS_LANE == 'signed-ipa'
+        env:
+          ASC_KEY_ID: \${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: \${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: \${{ secrets.ASC_KEY_P8 }}
+          STOREDUO_SKIP_UPLOAD: "1"
+        run: fastlane ios release_build
+
+      - name: Verify the signature
+        if: env.IOS_LANE != 'build-only'
         run: |
-          gem install fastlane -v ${FASTLANE_VERSION} --no-document
-          fastlane ios release_build
+          set -euo pipefail
+          ipa=build/App.ipa
+          test -f "$ipa" || { echo "::error::$ipa was not produced"; exit 1; }
+          work=$(mktemp -d)
+          unzip -q "$ipa" -d "$work"
+          app="$work/Payload/App.app"
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app" 2>&1 | grep -E "Identifier|Authority=Apple Distribution|TeamIdentifier" || true
+          ls -lh "$ipa"
+          rm -rf "$work"
+
+      - name: Upload the signed IPA
+        if: env.IOS_LANE != 'build-only'
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-signed-ipa
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            ${signedIpaPath}
+            ${dsymPath}
 
       - name: Keep the Xcode logs if it fails
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: ios-build-logs
-          path: ~/Library/Logs/gym`;
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ~/Library/Logs/gym
+            ~/Library/Logs/fastlane`;
+}
+
+function tagJob(o: SetupOptions): string {
+  const branch = o.releaseBranch ?? "main";
+  const needs = ["prepare"];
+  if (o.android) needs.push("android");
+  if (o.ios) needs.push("ios");
+
+  const fullManualParts = ["needs.prepare.outputs.release == 'true'"];
+  if (o.android && o.ios) fullManualParts.push("inputs.android", "inputs.ios");
+  if (o.android) fullManualParts.push("inputs.play_track == 'production'");
+  if (o.ios) fullManualParts.push("inputs.ios_lane == 'testflight'");
+
+  const autoCond = `((github.event_name == 'schedule' || (github.event_name == 'push' && github.ref_type == 'branch')) && needs.prepare.outputs.release == 'true')`;
+  const manualCond = `(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/${branch}' && (inputs.mark_released || (${fullManualParts.join(" && ")})))`;
+
+  return `  # After an automatic release, or a full manual release from ${branch},
+  # tag the commit v<version> so the weekly schedule never ships it twice.
+  tag:
+    needs: [${needs.join(", ")}]
+    if: \${{ !cancelled() && !contains(needs.*.result, 'failure') && (${autoCond} || ${manualCond}) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Tag the release
+        env:
+          VERSION: \${{ needs.prepare.outputs.version }}
+        run: |
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$VERSION")" ]; then
+            echo "v$VERSION is already tagged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git tag "v$VERSION" "$GITHUB_SHA"
+          git push origin "v$VERSION"
+          echo "Tagged $GITHUB_SHA as v$VERSION." >> "$GITHUB_STEP_SUMMARY"`;
+}
+
+function ciWorkflow(o: SetupOptions): string {
+  const branch = o.releaseBranch ?? "main";
+  const subdir = o.subdir || undefined;
+  const androidDir = subdir ? `${subdir}/android` : "android";
+
+  const jobs: string[] = [];
+  if (o.android) {
+    jobs.push(`  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40${jobDefaults(o)}
+    steps:
+      - uses: actions/checkout@v7
+${nodeSetup(o)}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+${install(o)}
+
+${webAndNative(o, "android")}
+
+      - name: Build unsigned Android release bundle
+        working-directory: ${androidDir}
+        run: ./gradlew :app:bundleRelease --no-daemon --console=plain
+
+      - name: Check minSdkVersion >= 24
+        working-directory: ${androidDir}
+        run: |
+          if [ -f variables.gradle ]; then
+            min_sdk=$(sed -n 's/.*minSdkVersion *= *\\([0-9][0-9]*\\).*/\\1/p' variables.gradle | head -1)
+            if [ -n "$min_sdk" ] && [ "$min_sdk" -lt 24 ]; then
+              echo "::error::minSdkVersion is $min_sdk (Google Play requires >= 24)"
+              exit 1
+            fi
+          fi`);
+  } else {
+    // iOS-only repo: verify the web build on every PR without spending macOS minutes
+    jobs.push(`  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15${jobDefaults(o)}
+    steps:
+      - uses: actions/checkout@v7
+${nodeSetup(o)}
+${install(o)}
+      - name: Build web app
+        run: ${o.buildCommand.trim()}`);
+  }
+
+  return `# Made by storeduo. Verifies web & native builds on every PR and push to ${branch}.
+name: Store CI
+
+on:
+  pull_request:
+  push:
+    branches: ["${branch}"]
+
+concurrency:
+  group: storeduo-ci-\${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+${jobs.join("\n\n")}
+`;
 }
 
 export const FASTFILE = `# Made by storeduo. Builds, signs and uploads the iPhone app to TestFlight.
 # Runs on a throwaway GitHub macOS machine: it makes a new signing
 # certificate on every run and revokes the old ones first.
+require "base64"
+require "fileutils"
 require "json"
+require "shellwords"
 
 default_platform(:ios)
 
 APP_ID = ENV.fetch("APP_ID") # read from the Capacitor config by the workflow
+REPO_ROOT = File.expand_path("..", __dir__)
+SIGNING_DIR = File.expand_path("~/storeduo-signing")
 
 platform :ios do
-  lane :release_build do
-    key = app_store_connect_api_key(
-      key_id: ENV.fetch("ASC_KEY_ID"),
-      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-      key_content: ENV.fetch("ASC_KEY_P8"),
+  desc "Compile with signing disabled (no Apple account needed) and emit an unsigned IPA for AltStore"
+  lane :build_only do
+    xcode = xcode_target
+    build_app(
+      **xcode,
+      scheme: "App",
+      configuration: "Release",
+      sdk: "iphonesimulator",
+      destination: "generic/platform=iOS Simulator",
+      skip_archive: true,
+      skip_codesigning: true,
+      xcargs: "CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO",
     )
+    UI.success("build_only: simulator build succeeded.")
+
+    ipa = package_unsigned_ipa(xcode)
+    UI.success("Unsigned IPA for AltStore: #{ipa}")
+  end
+
+  desc "Archive, sign, and upload to TestFlight (or stop before upload when STOREDUO_SKIP_UPLOAD=1)"
+  lane :release_build do
+    key = asc_api_key
 
     setup_ci(force: true) # a temporary keychain for the certificate
     revoke_old_certificates
     get_certificates(
       api_key: key,
-      keychain_path: File.expand_path("~/Library/Keychains/fastlane_tmp_keychain-db"),
-      keychain_password: "",
+      development: false,
+      output_path: SIGNING_DIR,
+      keychain_path: File.expand_path("~/Library/Keychains/#{ENV['MATCH_KEYCHAIN_NAME'] || 'fastlane_tmp_keychain'}-db"),
+      keychain_password: ENV["MATCH_KEYCHAIN_PASSWORD"] || "",
     )
-    get_provisioning_profile(api_key: key, app_identifier: APP_ID)
+    get_provisioning_profile(
+      api_key: key,
+      app_identifier: APP_ID,
+      readonly: false,
+      output_path: SIGNING_DIR,
+    )
 
     profile_path = lane_context[SharedValues::SIGH_PROFILE_PATH]
     profile_name = lane_context[SharedValues::SIGH_NAME]
     team_id = Array(FastlaneCore::ProvisioningProfile.parse(profile_path)["TeamIdentifier"]).first
+    UI.user_error!("sigh did not report a profile name") if profile_name.to_s.empty?
+    UI.user_error!("sigh did not report a Team ID") if team_id.to_s.empty?
 
     update_code_signing_settings(
       path: "ios/App/App.xcodeproj",
@@ -542,19 +985,11 @@ platform :ios do
 
     # Version from package.json; build number = UTC date and time
     # (yymmdd.Hmm), so it always goes up and you never bump it.
-    version = JSON.parse(File.read("../package.json"))["version"]
-    now = Time.now.utc
-    build = "#{now.strftime('%y%m%d')}.#{now.strftime('%H%M').to_i}"
-
-    # CocoaPods projects have a workspace; Swift Package Manager ones don't.
-    xcode = if File.exist?("../ios/App/App.xcworkspace")
-      { workspace: "ios/App/App.xcworkspace" }
-    else
-      { project: "ios/App/App.xcodeproj" }
-    end
+    version = package_version
+    build = utc_build_number
 
     build_app(
-      **xcode,
+      **xcode_target,
       scheme: "App",
       configuration: "Release",
       export_method: "app-store",
@@ -565,11 +1000,23 @@ platform :ios do
         signingStyle: "manual",
         teamID: team_id,
         provisioningProfiles: { APP_ID => profile_name },
+        uploadSymbols: true,
       },
       output_directory: "build",
+      output_name: "App.ipa",
+      clean: true,
     )
 
-    upload_to_testflight(api_key: key, skip_waiting_for_build_processing: true)
+    if ENV["STOREDUO_SKIP_UPLOAD"] == "1"
+      UI.success("Signed #{version} (#{build}) — IPA left in build/App.ipa, not uploaded.")
+      next
+    end
+
+    upload_to_testflight(
+      api_key: key,
+      app_identifier: APP_ID,
+      skip_waiting_for_build_processing: true,
+    )
   end
 
   # Apple allows only a few distribution certificates per account. Keep the
@@ -578,10 +1025,12 @@ platform :ios do
   # the same Apple account, switch to fastlane match instead.
   private_lane :revoke_old_certificates do
     require "spaceship"
+    raw = ENV.fetch("ASC_KEY_P8")
+    p8 = raw.include?("BEGIN PRIVATE KEY") ? raw : Base64.decode64(raw)
     Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(
       key_id: ENV.fetch("ASC_KEY_ID"),
       issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-      key: ENV.fetch("ASC_KEY_P8"),
+      key: p8,
     )
     certs = Spaceship::ConnectAPI::Certificate.all.select do |c|
       %w[DISTRIBUTION IOS_DISTRIBUTION].include?(c.certificate_type.to_s)
@@ -594,5 +1043,83 @@ platform :ios do
   rescue StandardError => e
     UI.important("Skipped revoking old certificates: #{e.message}")
   end
+end
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def xcode_target
+  # CocoaPods projects have a workspace; Swift Package Manager ones don't.
+  if File.exist?(File.join(REPO_ROOT, "ios/App/App.xcworkspace"))
+    { workspace: "ios/App/App.xcworkspace" }
+  else
+    { project: "ios/App/App.xcodeproj" }
+  end
+end
+
+def package_version
+  JSON.parse(File.read(File.join(REPO_ROOT, "package.json")))["version"]
+end
+
+def utc_build_number
+  now = Time.now.utc
+  "#{now.strftime('%y%m%d')}.#{now.strftime('%H%M').to_i}"
+end
+
+def asc_api_key
+  key_content = ENV["ASC_KEY_P8"].to_s
+  UI.user_error!("ASC_KEY_P8 is empty") if key_content.strip.empty?
+  raw_pem = key_content.include?("BEGIN PRIVATE KEY")
+  app_store_connect_api_key(
+    key_id: ENV.fetch("ASC_KEY_ID"),
+    issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+    key_content: key_content,
+    is_key_content_base64: !raw_pem,
+    in_house: false,
+  )
+end
+
+def package_unsigned_ipa(xcode)
+  derived = File.join(REPO_ROOT, "build/ios-unsigned-dd")
+  stage   = File.join(REPO_ROOT, "build/ios-unsigned-stage")
+  out_dir = File.join(REPO_ROOT, "build")
+  app     = File.join(derived, "Build/Products/Release-iphoneos/App.app")
+  ipa     = File.join(out_dir, "App-unsigned.ipa")
+
+  FileUtils.rm_rf([derived, stage, ipa])
+  target_flag = xcode[:workspace] ? ["-workspace", File.join(REPO_ROOT, xcode[:workspace]).shellescape] : ["-project", File.join(REPO_ROOT, xcode[:project]).shellescape]
+
+  sh([
+    "xcodebuild",
+    *target_flag,
+    "-scheme", "App",
+    "-configuration", "Release",
+    "-sdk", "iphoneos",
+    "-derivedDataPath", derived.shellescape,
+    "CODE_SIGNING_ALLOWED=NO",
+    "CODE_SIGNING_REQUIRED=NO",
+    "CODE_SIGN_IDENTITY=",
+    "CODE_SIGN_ENTITLEMENTS=",
+    "DEVELOPMENT_TEAM=",
+    "MARKETING_VERSION=#{package_version}",
+    "CURRENT_PROJECT_VERSION=#{utc_build_number}",
+    "build",
+  ].join(" "))
+
+  UI.user_error!("Unsigned build produced no App.app at #{app}") unless File.directory?(app)
+  payload_app = File.join(stage, "Payload", "App.app")
+  FileUtils.mkdir_p(File.dirname(payload_app))
+  FileUtils.cp_r(app, payload_app)
+
+  leftovers = Dir.glob(File.join(payload_app, "**", "{*.xcent,embedded.mobileprovision}")) +
+              Dir.glob(File.join(payload_app, "**", "_CodeSignature"))
+  leftovers.each { |p| FileUtils.rm_rf(p) }
+
+  FileUtils.mkdir_p(out_dir)
+  sh("cd #{stage.shellescape} && zip -qry #{ipa.shellescape} Payload")
+  UI.user_error!("Failed to package #{ipa}") unless File.file?(ipa)
+  FileUtils.rm_rf([derived, stage])
+  ipa
 end
 `;

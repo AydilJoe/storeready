@@ -7,7 +7,14 @@
 import type { AppKind } from "./appkind.js";
 
 export interface ReviewFinding {
-  id: "website-only" | "privacy-policy" | "account-deletion" | "payments" | "offline";
+  id:
+    | "website-only"
+    | "privacy-policy"
+    | "account-deletion"
+    | "payments"
+    | "offline"
+    | "pwa-service-worker"
+    | "pwa-safe-area";
   title: string;
   detail: string;
   guideline?: string;
@@ -20,6 +27,10 @@ export interface ReviewInput {
   tree?: string[];
   /** Optional sampled source text for finer auth detection (e.g. supabase auth.*). */
   sourceSample?: string;
+  /** Optional index.html contents to check viewport-fit=cover safe-area support. */
+  indexHtml?: string;
+  /** Whether a PWA service worker or workbox plugin was detected. */
+  hasServiceWorker?: boolean;
 }
 
 function parseDeps(pkgText: string | undefined): Record<string, string> {
@@ -111,7 +122,9 @@ export function checkStoreReview(input: ReviewInput): ReviewFinding[] {
   }
 
   // 5. Offline handling
-  const hasOffline = tree.some((p) => /(^|\/)(sw|service-worker|offline)\./i.test(p) || /offline/i.test(p));
+  const hasOffline =
+    input.hasServiceWorker ||
+    tree.some((p) => /(^|\/)(sw|service-worker|offline)\./i.test(p) || /offline/i.test(p));
   if (!hasOffline) {
     findings.push({
       id: "offline",
@@ -119,6 +132,35 @@ export function checkStoreReview(input: ReviewInput): ReviewFinding[] {
       detail:
         "Show a friendly offline screen or cached state when the phone has no network connection, rather than a blank error page.",
       guideline: "Apple 2.1 / App Completeness",
+    });
+  }
+
+  // 6. PWA service worker inside Capacitor WebView
+  if (
+    input.kind !== "capacitor" &&
+    input.hasServiceWorker &&
+    !(input.sourceSample && /\bisNativePlatform\s*\(/.test(input.sourceSample))
+  ) {
+    findings.push({
+      id: "pwa-service-worker",
+      title: "Service worker detected: skip registration inside Capacitor",
+      detail:
+        "Capacitor already bundles your web assets locally inside the app. Guard navigator.serviceWorker.register(...) with !window.Capacitor?.isNativePlatform() so a stale PWA cache does not serve old code after an app store update.",
+    });
+  }
+
+  // 7. iOS notch / Android edge-to-edge safe areas
+  if (
+    input.indexHtml &&
+    /<meta[^>]+name=["']viewport["']/i.test(input.indexHtml) &&
+    !/viewport-fit\s*=\s*cover/i.test(input.indexHtml)
+  ) {
+    findings.push({
+      id: "pwa-safe-area",
+      title: "Add viewport-fit=cover and safe-area insets for mobile screens",
+      detail:
+        'Add viewport-fit=cover to your <meta name="viewport"> tag and pad fixed headers/footers with env(safe-area-inset-top) / env(safe-area-inset-bottom) so UI is not clipped by iOS notches or Android system bars.',
+      guideline: "Apple 4.0 / Design",
     });
   }
 

@@ -18,7 +18,6 @@ import {
   buildCommandFor,
   generateFiles,
   validateOptions,
-  WORKFLOW_PATH,
   type EasyModeAssets,
   type PackageManager,
   type ReleaseTrigger,
@@ -43,6 +42,7 @@ export interface InitArgs {
   splashBg?: string;
   splashDark?: string;
   playLang?: string;
+  ci?: boolean;
   dryRun: boolean;
   force: boolean;
   json: boolean;
@@ -220,15 +220,16 @@ export function runInit(args: InitArgs): number {
       binary: bytes,
       overwriteExisting: args.force,
     });
+    const defaultLightBg = detection.pwa?.backgroundColor ?? detection.pwa?.themeColor ?? "#ffffff";
     assetsConfig = {
       assetPath: assetDir,
-      iconBackground: args.iconBg ?? "#ffffff",
-      splashBackground: args.splashBg ?? "#ffffff",
+      iconBackground: args.iconBg ?? defaultLightBg,
+      splashBackground: args.splashBg ?? defaultLightBg,
       splashBackgroundDark: args.splashDark ?? "#111111",
     };
   }
 
-  // 3. Release workflow, Fastfile, and Play changelog
+  // 3. Release workflow, optional CI workflow, Fastfile, and Play changelog
   const trigger = (args.trigger ?? "tag") as ReleaseTrigger;
   const setupOptions: SetupOptions = {
     android: platforms.android,
@@ -243,6 +244,7 @@ export function runInit(args: InitArgs): number {
     releaseBranch: args.branch ?? "main",
     ...(local.subdir ? { subdir: local.subdir } : {}),
     ...(assetsConfig ? { assets: assetsConfig } : {}),
+    ...(args.ci ? { ci: true } : {}),
   };
 
   const optErrors = validateOptions(setupOptions);
@@ -252,8 +254,7 @@ export function runInit(args: InitArgs): number {
 
   const generated = generateFiles(setupOptions);
   for (const f of generated) {
-    // Workflow always lives at gitRoot; Fastfile and changelog live under subdir if present
-    const absPath = f.path === WORKFLOW_PATH ? join(local.gitRoot, f.path) : join(local.gitRoot, f.path);
+    const absPath = join(local.gitRoot, f.path);
     planned.push({
       absPath,
       displayPath: f.path,
@@ -295,10 +296,12 @@ export function runInit(args: InitArgs): number {
   const nextSteps = [
     ...(needsCapacitor ? [`Run \`${installCmd}\` to install Capacitor and update the lockfile.`] : []),
     `Run \`${buildCommand}\` and confirm index.html exists in \`${webDir ?? "your webDir"}\`.`,
-    "Run `storeduo secrets --check` and configure missing GitHub Secrets.",
+    "Run `storeduo secrets --check` and configure missing GitHub Secrets (or test iOS free first with `ios_lane: build-only` for AltStore).",
     trigger === "branch"
       ? `Push to \`${setupOptions.releaseBranch}\` (or run Actions -> Store release) to build and upload.`
-      : "Push a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) or run Actions -> Store release.",
+      : trigger === "cadence"
+        ? `Bump package.json minor version on \`${setupOptions.releaseBranch}\` for immediate release, let patch bumps ship on the weekly schedule, or push a \`v*\` tag.`
+        : "Push a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) or run Actions -> Store release.",
   ];
 
   if (args.json) {

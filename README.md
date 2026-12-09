@@ -97,11 +97,13 @@ storeduo secrets --check
 
 #### Key `storeduo init` options
 - `--dir <path>`: Target app directory (default `.`). For monorepos (e.g. `--dir apps/web`), `.github/workflows/storeduo.yml` is written at the git root with `working-directory: apps/web`.
-- `--trigger tag | branch`:
+- `--trigger tag | cadence | branch`:
   - `tag` *(default)*: releases on `v*` tags (`git tag v1.0.0 && git push origin v1.0.0`) or manual **Actions → Store release → Run workflow**.
+  - `cadence` *(Duitful-style)*: minor version bumps on `--branch` ship immediately, patch bumps batch into a weekly Tuesday release, `v*` tags ship on demand, and releases auto-tag `v<version>` so nothing ships twice.
   - `branch`: auto-deploys on every push to `--branch <name>` (default `main`) to **Google Play Internal testing** and **TestFlight**.
-- `--platforms android,ios`: Target `android`, `ios`, or both (default `android,ios`).
-- `--icon <path>`: Copies a validated 1024×1024 PNG to `assets/logo.png` (or `resources/logo.png` if `assets/` already holds website files) and configures `@capacitor/assets`.
+- `--ci`: Also generates `.github/workflows/storeduo-ci.yml` to verify web and Android release builds on every pull request and push to the release branch.
+- `--platforms android,ios`: Target `android`, `ios`, or both (default `android,ios`). Manual iOS runs support `build-only` (unsigned IPA for free AltStore sideloading — no Apple Developer account needed), `signed-ipa` (no upload), and `testflight`.
+- `--icon <path>`: Copies a validated 1024×1024 PNG to `assets/logo.png` (or `resources/logo.png` if `assets/` already holds website files), auto-fills light background colors from your PWA manifest (`manifest.webmanifest` / `manifest.json`) when present, and adds a CI guard against shipping Capacitor's placeholder icon.
 - `--build-cmd "<cmd>"` & `--web-dir <dir>`: Override auto-detection for any custom or non-JS static build.
 - `--dry-run`, `--force`, `--json`: Preview changes, overwrite existing files, or emit machine-readable JSON.
 

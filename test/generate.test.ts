@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import {
+  CI_WORKFLOW_PATH,
   FASTFILE_PATH,
   FASTLANE_VERSION,
   WORKFLOW_PATH,
@@ -18,8 +19,24 @@ import {
 type Step = { name?: string; uses?: string; run?: string; if?: string; with?: Record<string, unknown> };
 type Workflow = {
   name: string;
-  on: { push: { tags: string[] }; workflow_dispatch: null | { inputs: Record<string, unknown> } };
-  jobs: Record<string, { if?: string; "runs-on": string; steps: Step[]; env?: Record<string, string> }>;
+  concurrency?: { group: string; "cancel-in-progress": boolean };
+  permissions?: Record<string, string>;
+  on: {
+    push: { tags?: string[]; branches?: string[]; paths?: string[] };
+    schedule?: { cron: string }[];
+    workflow_dispatch: null | { inputs: Record<string, unknown> };
+  };
+  jobs: Record<
+    string,
+    {
+      needs?: string | string[];
+      if?: string;
+      "runs-on": string;
+      steps: Step[];
+      env?: Record<string, string>;
+      permissions?: Record<string, string>;
+    }
+  >;
 };
 
 const opts = (o: Partial<SetupOptions> = {}): SetupOptions => ({ ...defaultOptions(), ...o });
@@ -45,25 +62,48 @@ describe("generateFiles", () => {
     expect(files.map((f) => f.path)).toEqual([WORKFLOW_PATH, FASTFILE_PATH, changelogPath("en-US")]);
   });
 
-  it("builds both platforms on a tag, and lets a manual run pick them", () => {
+  it("builds both platforms on a tag with prepare guard, concurrency, and manual inputs", () => {
     const w = workflowOf(defaultOptions());
     expect(w.name).toBe("Store release");
+    expect(w.concurrency).toEqual({ group: "storeduo-${{ github.ref }}", "cancel-in-progress": false });
+    expect(w.permissions).toEqual({ contents: "read" });
     expect(w.on.push.tags).toEqual(["v*"]);
-    expect(Object.keys(w.on.workflow_dispatch?.inputs ?? {})).toEqual(["android", "ios", "play_track"]);
-    expect(Object.keys(w.jobs)).toEqual(["android", "ios"]);
-    expect(w.jobs.android.if).toBe("github.event_name != 'workflow_dispatch' || inputs.android");
-    expect(w.jobs.ios.if).toBe("github.event_name != 'workflow_dispatch' || inputs.ios");
+    expect(Object.keys(w.on.workflow_dispatch?.inputs ?? {})).toEqual(["android", "ios", "play_track", "ios_lane"]);
+    expect(Object.keys(w.jobs)).toEqual(["prepare", "android", "ios"]);
+    expect(w.jobs.android.needs).toBe("prepare");
+    expect(w.jobs.android.if).toBe(
+      "needs.prepare.outputs.release == 'true' && (github.event_name != 'workflow_dispatch' || inputs.android)",
+    );
+    expect(w.jobs.ios.if).toBe(
+      "needs.prepare.outputs.release == 'true' && (github.event_name != 'workflow_dispatch' || inputs.ios)",
+    );
     expect(w.jobs.android["runs-on"]).toBe("ubuntu-latest");
     expect(w.jobs.ios["runs-on"]).toBe("xcode-27");
   });
 
-  it("uses the pinned fastlane and the Fastfile's lane", () => {
+  it("uses the pinned fastlane and all three iOS lanes (build_only, signed-ipa, testflight)", () => {
     const w = workflowOf(defaultOptions());
     expect(runs(w, "android")).toContain(`gem install fastlane -v ${FASTLANE_VERSION}`);
     expect(runs(w, "ios")).toContain(`gem install fastlane -v ${FASTLANE_VERSION}`);
+    expect(runs(w, "ios")).toContain("fastlane ios build_only");
     expect(runs(w, "ios")).toContain("fastlane ios release_build");
+    expect(runs(w, "ios")).toContain("codesign --verify --deep --strict");
     const fastfile = generateFiles(defaultOptions()).find((f) => f.path === FASTFILE_PATH)!.content;
+    expect(fastfile).toContain("lane :build_only do");
     expect(fastfile).toContain("lane :release_build do");
+    expect(fastfile).toContain("is_key_content_base64: !raw_pem");
+    expect(fastfile).toContain("SIGNING_DIR");
+  });
+
+  it("includes Duitful-grade Android hardening (setup-gradle, pre-flight keystore check, R8 mapping)", () => {
+    const w = workflowOf(defaultOptions());
+    expect(w.jobs.android.steps.some((s) => s.uses === "gradle/actions/setup-gradle@v6")).toBe(true);
+    const androidRuns = runs(w, "android");
+    expect(androidRuns).toContain("keytool -list -keystore");
+    expect(androidRuns).toContain("PKCS12");
+    expect(androidRuns).toContain("umask 077");
+    expect(androidRuns).toContain('extra+=("mapping:$mapping")');
+    expect(androidRuns).toContain("PLAY_SERVICE_ACCOUNT_JSON is not set");
   });
 
   it("reads the app ID from the Capacitor config, never a hard-coded one", () => {
@@ -94,8 +134,8 @@ describe("generateFiles", () => {
     const files = generateFiles(o);
     expect(files.map((f) => f.path)).toEqual([WORKFLOW_PATH, changelogPath("en-US")]);
     const w = workflowOf(o);
-    expect(Object.keys(w.jobs)).toEqual(["android"]);
-    expect(w.jobs.android.if).toBeUndefined();
+    expect(Object.keys(w.jobs)).toEqual(["prepare", "android"]);
+    expect(w.jobs.android.if).toBe("needs.prepare.outputs.release == 'true'");
     expect(Object.keys(w.on.workflow_dispatch?.inputs ?? {})).toEqual(["play_track"]);
   });
 
@@ -103,9 +143,31 @@ describe("generateFiles", () => {
     const o = opts({ android: false });
     expect(generateFiles(o).map((f) => f.path)).toEqual([WORKFLOW_PATH, FASTFILE_PATH]);
     const w = workflowOf(o);
-    expect(Object.keys(w.jobs)).toEqual(["ios"]);
-    expect(w.jobs.ios.if).toBeUndefined();
-    expect(w.on.workflow_dispatch).toBeNull();
+    expect(Object.keys(w.jobs)).toEqual(["prepare", "ios"]);
+    expect(w.jobs.ios.if).toBe("needs.prepare.outputs.release == 'true'");
+    expect(Object.keys(w.on.workflow_dispatch?.inputs ?? {})).toEqual(["ios_lane"]);
+  });
+
+  it("supports Duitful-style cadence trigger with schedule, minor-bump logic, and auto-tag job", () => {
+    const w = workflowOf(opts({ trigger: "cadence", releaseBranch: "main" }));
+    expect(w.on.push.tags).toEqual(["v*"]);
+    expect(w.on.push.branches).toEqual(["main"]);
+    expect(w.on.push.paths).toEqual(["package.json"]);
+    expect(w.on.schedule).toEqual([{ cron: "17 3 * * 2" }]);
+    expect(Object.keys(w.on.workflow_dispatch?.inputs ?? {})).toContain("mark_released");
+    expect(Object.keys(w.jobs)).toEqual(["prepare", "android", "ios", "tag"]);
+    expect(w.jobs.tag.permissions).toEqual({ contents: "write" });
+    expect(runs(w, "tag")).toContain('git tag "v$VERSION"');
+  });
+
+  it("emits a PR CI workflow when ci: true", () => {
+    const files = generateFiles(opts({ ci: true }));
+    expect(files.map((f) => f.path)).toEqual([WORKFLOW_PATH, CI_WORKFLOW_PATH, FASTFILE_PATH, changelogPath("en-US")]);
+    const ci = parse(files.find((f) => f.path === CI_WORKFLOW_PATH)!.content) as Workflow;
+    expect(ci.name).toBe("Store CI");
+    expect(Object.keys(ci.jobs)).toEqual(["android"]);
+    expect(runs(ci, "android")).toContain("./gradlew :app:bundleRelease");
+    expect(runs(ci, "android")).toContain("minSdkVersion");
   });
 
   it("installs with the repo's package manager", () => {
@@ -168,17 +230,28 @@ describe("validateOptions", () => {
     ["a path in the language", { playLanguage: "../x" }],
     ["a bad trigger", { trigger: "pr" as never }],
     ["a bad subdir", { subdir: "../escape" }],
-    ["a bad icon color", { assets: { assetPath: "assets", iconBackground: "red", splashBackground: "#ffffff", splashBackgroundDark: "#000000" } }],
+    [
+      "a bad icon color",
+      {
+        assets: {
+          assetPath: "assets",
+          iconBackground: "red",
+          splashBackground: "#ffffff",
+          splashBackgroundDark: "#000000",
+        },
+      },
+    ],
   ])("refuses %s", (_label, change) => {
     const o = opts(change as Partial<SetupOptions>);
     expect(validateOptions(o).length).toBeGreaterThan(0);
     expect(() => generateFiles(o)).toThrow();
   });
 
-  it("supports branch trigger, bun, monorepo subdir, and Easy Mode assets", () => {
+  it("supports branch trigger, bun, monorepo subdir, and Easy Mode assets with icon guard", () => {
     const branchWf = workflowOf(opts({ trigger: "branch", releaseBranch: "main" }));
-    expect((branchWf.on.push as unknown as { branches: string[] }).branches).toEqual(["main"]);
+    expect(branchWf.on.push.branches).toEqual(["main"]);
     expect(branchWf.jobs.android.env?.TRACK).toContain("'internal'");
+    expect(Object.keys(branchWf.jobs)).toEqual(["android", "ios"]);
 
     const bunWf = workflowOf(opts({ packageManager: "bun", buildCommand: "bun run build" }));
     expect(bunWf.jobs.android.steps.some((s) => s.uses === "oven-sh/setup-bun@v2")).toBe(true);
@@ -205,5 +278,7 @@ describe("validateOptions", () => {
       }),
     );
     expect(runs(assetWf, "android")).toContain("--assetPath resources --iconBackgroundColor '#ffffff'");
+    expect(runs(assetWf, "android")).toContain('grep -q "CREATE android icon"');
+    expect(runs(assetWf, "ios")).toContain('grep -q "CREATE ios icon"');
   });
 });
