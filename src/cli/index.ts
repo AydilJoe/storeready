@@ -42,11 +42,12 @@ Init options:
   --build-cmd <cmd>     Single-line build command (e.g. "npm run build")
   --platforms <list>    Comma-separated: android,ios (default: android,ios)
   --pm <name>           Package manager: npm|pnpm|yarn|yarn-berry|bun|none
-  --trigger <mode>      Release trigger: tag (default, v* tags) or branch
-  --branch <name>       Branch name when --trigger branch (default: main)
+  --trigger <mode>      Release trigger: tag (default), cadence (Duitful-style), or branch
+  --branch <name>       Release branch for cadence/branch triggers (default: main)
+  --ci                  Also generate PR & main CI workflow (.github/workflows/storeduo-ci.yml)
   --icon <path>         Path to 1024x1024 PNG icon (copied to assets/ or resources/)
-  --icon-bg <#rrggbb>   Icon background color (default: #ffffff)
-  --splash-bg <#rrggbb> Light splash background color (default: #ffffff)
+  --icon-bg <#rrggbb>   Icon background color (defaults to PWA manifest or #ffffff)
+  --splash-bg <#rrggbb> Light splash background color (defaults to PWA manifest or #ffffff)
   --splash-dark <#hex>  Dark splash background color (default: #111111)
   --play-lang <lang>    Google Play language code (default: en-US)
   --dry-run             Preview files without writing
@@ -93,6 +94,7 @@ export function main(argv: string[]): number {
             pm: { type: "string" },
             trigger: { type: "string" },
             branch: { type: "string" },
+            ci: { type: "boolean", default: false },
             icon: { type: "string" },
             "icon-bg": { type: "string" },
             "splash-bg": { type: "string" },
@@ -114,6 +116,7 @@ export function main(argv: string[]): number {
           pm: values.pm,
           trigger: values.trigger,
           branch: values.branch,
+          ci: values.ci,
           icon: values.icon,
           iconBg: values["icon-bg"],
           splashBg: values["splash-bg"],

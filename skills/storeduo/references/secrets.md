@@ -16,8 +16,8 @@ Run `npx storeduo secrets --check` to see which secrets are required and configu
 | `ANDROID_KEYSTORE_BASE64` | Base64-encoded upload keystore (`.keystore`) |
 | `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | Key alias (e.g. `upload`) |
-| `ANDROID_KEY_PASSWORD` | Key password |
-| `PLAY_SERVICE_ACCOUNT_JSON` | Full JSON contents of the Google Play service account key |
+| `ANDROID_KEY_PASSWORD` | Key password (must match `ANDROID_KEYSTORE_PASSWORD` for PKCS12 keystores) |
+| `PLAY_SERVICE_ACCOUNT_JSON` | Full JSON contents of the Google Play service account key (optional until ready for auto-upload; workflow still produces signed `.aab` artifact if unset) |
 
 #### Generate an Android upload keystore (outside the repo)
 ```sh
@@ -41,11 +41,13 @@ gh secret set PLAY_SERVICE_ACCOUNT_JSON < /path/to/play-service-account.json
 
 ### iOS (3 secrets)
 
+Not needed for `ios_lane: build-only` (free AltStore sideloading). Required for `signed-ipa` and `testflight`.
+
 | Secret | Value |
 | --- | --- |
 | `ASC_KEY_ID` | App Store Connect API Key ID (10 characters) |
 | `ASC_ISSUER_ID` | App Store Connect Issuer ID (UUID) |
-| `ASC_KEY_P8` | Full contents of `AuthKey_<KEY_ID>.p8` |
+| `ASC_KEY_P8` | Contents of `AuthKey_<KEY_ID>.p8` — raw PEM text **or** base64-encoded (Fastfile auto-detects both) |
 
 #### Upload iOS secrets with `gh`
 ```sh

@@ -53,6 +53,13 @@ export function runCheck(args: CheckArgs): number {
     console.log(`  Web dir:         ${detection.webDir ?? detection.detectedWebDir}`);
   }
   console.log(`  Build command:   ${detection.suggested.buildCommand}`);
+  if (detection.pwa) {
+    const pwaParts = [detection.pwa.manifestPath];
+    if (detection.pwa.suggestedAppName) pwaParts.push(`name="${detection.pwa.suggestedAppName}"`);
+    if (detection.pwa.backgroundColor) pwaParts.push(`bg=${detection.pwa.backgroundColor}`);
+    if (detection.pwa.themeColor) pwaParts.push(`theme=${detection.pwa.themeColor}`);
+    console.log(`  PWA manifest:    ${pwaParts.join(" · ")}`);
+  }
   console.log("");
 
   for (const f of detection.findings) {

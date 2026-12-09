@@ -164,12 +164,46 @@ export function readLocalSnapshot(targetDir: string): LocalSnapshotResult {
   const fastlaneFiles = listFilesOnly(join(appDir, "fastlane"));
   const workflowFiles = listFilesOnly(join(gitRoot, ".github", "workflows"));
 
-  // Sample a few source files for supabase auth.* check
+  // Sample a few source files for supabase auth.* and Capacitor SW guard checks
   let sourceSample = "";
   const sampleFiles = tree.filter((p) => /\.(ts|tsx|js|jsx|vue|svelte)$/.test(p)).slice(0, 15);
   for (const f of sampleFiles) {
     const t = readTextIfSmall(join(appDir, f), 32 * 1024);
     if (t) sourceSample += `\n${t}`;
+  }
+
+  // PWA web app manifest
+  const manifestCandidates = [
+    "manifest.webmanifest",
+    "manifest.json",
+    "site.webmanifest",
+    "public/manifest.webmanifest",
+    "public/manifest.json",
+    "public/site.webmanifest",
+    "static/manifest.webmanifest",
+    "static/manifest.json",
+    "app/manifest.webmanifest",
+    "app/manifest.json",
+    "src/manifest.webmanifest",
+    "src/manifest.json",
+  ];
+  let webManifest: { path: string; text: string } | undefined;
+  for (const relPath of manifestCandidates) {
+    const text = readTextIfSmall(join(appDir, relPath), 64 * 1024);
+    if (text !== undefined) {
+      webManifest = { path: relPath, text };
+      break;
+    }
+  }
+
+  // index.html for viewport-fit=cover / safe-area checks
+  let indexHtml: string | undefined;
+  for (const relPath of ["index.html", "public/index.html", "src/index.html", "app/index.html"]) {
+    const text = readTextIfSmall(join(appDir, relPath), 32 * 1024);
+    if (text !== undefined) {
+      indexHtml = text;
+      break;
+    }
   }
 
   return {
@@ -196,6 +230,8 @@ export function readLocalSnapshot(targetDir: string): LocalSnapshotResult {
       workflowFiles,
       subdir,
       sourceSample: sourceSample || undefined,
+      webManifest,
+      indexHtml,
     },
   };
 }

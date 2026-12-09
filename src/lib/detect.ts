@@ -16,9 +16,10 @@ import {
   type PackageManager,
   type SetupOptions,
 } from "./generate.js";
+import { detectServiceWorker, parseWebManifest, type PwaInfo } from "./pwa.js";
 import { checkStoreReview, type ReviewFinding } from "./review.js";
 
-export type { AppKind, Framework, SourceFile, ReviewFinding };
+export type { AppKind, Framework, SourceFile, ReviewFinding, PwaInfo };
 
 export interface RepoSnapshot extends AppKindSnapshot {
   /** File names inside assets/ (or resources/), if either exists. */
@@ -31,6 +32,10 @@ export interface RepoSnapshot extends AppKindSnapshot {
   subdir?: string;
   /** Optional sampled source text for store-review auth checks. */
   sourceSample?: string;
+  /** Optional PWA web app manifest (manifest.webmanifest / manifest.json). */
+  webManifest?: { path: string; text: string };
+  /** Optional index.html content for viewport / safe-area checks. */
+  indexHtml?: string;
 }
 
 export interface Finding {
@@ -56,6 +61,8 @@ export interface Detection {
   /** Node.js versions the repo's Capacitor CLI accepts, newest last. */
   nodeVersions: SetupOptions["nodeVersion"][];
   serverBlockers: string[];
+  /** Parsed PWA manifest and service worker metadata, if detected. */
+  pwa?: PwaInfo;
   findings: Finding[];
   reviewFindings: ReviewFinding[];
   /** Options the setup command starts from. */
@@ -332,17 +339,36 @@ export function detect(s: RepoSnapshot): Detection {
     });
   }
 
+  const hasServiceWorker = detectServiceWorker(s.tree ?? [], s.packageJson);
+  const pwa = s.webManifest ? parseWebManifest(s.webManifest, hasServiceWorker) ?? undefined : undefined;
+  if (pwa) {
+    const parts: string[] = [];
+    if (pwa.suggestedAppName) parts.push(`name "${pwa.suggestedAppName}"`);
+    if (pwa.backgroundColor) parts.push(`background ${pwa.backgroundColor}`);
+    if (pwa.themeColor) parts.push(`theme ${pwa.themeColor}`);
+    if (pwa.largestIcon) {
+      parts.push(`icon ${pwa.largestIcon.src}${pwa.largestIcon.sizes ? ` (${pwa.largestIcon.sizes})` : ""}`);
+    }
+    findings.push({
+      level: "ok",
+      title: `PWA manifest found (${pwa.manifestPath})`,
+      detail: parts.length ? `Detected ${parts.join(", ")}.` : undefined,
+    });
+  }
+
   const reviewFindings = checkStoreReview({
     kind: classification.kind,
     packageJson: s.packageJson,
     tree: s.tree,
     sourceSample: s.sourceSample,
+    indexHtml: s.indexHtml,
+    hasServiceWorker,
   });
 
   return {
     kind: classification.kind,
     appId: cap.appId,
-    appName: cap.appName,
+    appName: cap.appName ?? pwa?.suggestedAppName,
     webDir: cap.webDir,
     detectedWebDir: classification.webDir,
     detectedBuildCommand: classification.buildCommand,
@@ -355,6 +381,7 @@ export function detect(s: RepoSnapshot): Detection {
     hasBuildScript,
     nodeVersions,
     serverBlockers: classification.serverBlockers,
+    ...(pwa ? { pwa } : {}),
     findings,
     reviewFindings,
     suggested,

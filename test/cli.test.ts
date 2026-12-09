@@ -154,6 +154,51 @@ describe("CLI end-to-end", () => {
     expect(sec.code).toBe(0);
     expect(JSON.parse(sec.stdout).secrets.length).toBe(8);
   });
+
+  it("auto-fills PWA manifest name/colors and generates cadence + PR CI workflows", () => {
+    const dir = copyFixture("vite-react");
+    mkdirSync(join(dir, "public"), { recursive: true });
+    writeFileSync(
+      join(dir, "public", "manifest.webmanifest"),
+      JSON.stringify({
+        short_name: "PocketBudget",
+        background_color: "#0f172a",
+        theme_color: "#10b981",
+      }),
+    );
+    writeFileSync(join(dir, "public", "sw.js"), "self.addEventListener('fetch', () => {});\n");
+    const iconPath = join(dir, "pwa-icon.png");
+    writeFileSync(iconPath, makeValidPng1024());
+
+    const chk = runCli(["check", "--dir", dir, "--json"]);
+    expect(chk.code).toBe(0);
+    const chkJson = JSON.parse(chk.stdout);
+    expect(chkJson.pwa?.suggestedAppName).toBe("PocketBudget");
+    expect(chkJson.pwa?.backgroundColor).toBe("#0f172a");
+
+    const init = runCli([
+      "init",
+      "--dir",
+      dir,
+      "--app-id",
+      "com.acme.pocketbudget",
+      "--trigger",
+      "cadence",
+      "--ci",
+      "--icon",
+      iconPath,
+      "--json",
+    ]);
+    expect(init.code).toBe(0);
+    const capCfg = JSON.parse(readFileSync(join(dir, "capacitor.config.json"), "utf8"));
+    expect(capCfg.appName).toBe("PocketBudget");
+
+    const wf = readFileSync(join(dir, WORKFLOW_PATH), "utf8");
+    expect(wf).toContain('cron: "17 3 * * 2"');
+    expect(wf).toContain("--iconBackgroundColor '#0f172a'");
+    expect(wf).toContain("--splashBackgroundColor '#0f172a'");
+    expect(existsSync(join(dir, ".github/workflows/storeduo-ci.yml"))).toBe(true);
+  });
 });
 
 describe("Agent Skill integrity", () => {
