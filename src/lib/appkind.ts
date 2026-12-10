@@ -1,9 +1,11 @@
 // Pure classification of any web app repo into an AppKind, suggested webDir,
 // build command, and server-side blockers (no I/O).
 
+import { parsePubspec } from "./flutter.js";
 import { buildCommandFor, type PackageManager } from "./generate.js";
 
 export type AppKind =
+  | "flutter"
   | "capacitor"
   | "capacitor-config-only"
   | "web-build"
@@ -13,6 +15,7 @@ export type AppKind =
   | "unknown";
 
 export type Framework =
+  | "flutter"
   | "next"
   | "vite"
   | "angular"
@@ -38,6 +41,7 @@ export interface AppKindSnapshot {
   tree?: string[];
   treeTruncated?: boolean;
   packageJson?: string;
+  pubspecYaml?: string;
   capacitorConfig?: { name: string; text: string };
   nextConfig?: { name: string; text: string };
   viteConfig?: { name: string; text: string };
@@ -234,6 +238,17 @@ function detectNonJsServer(s: AppKindSnapshot): string[] {
 }
 
 export function classifyApp(s: AppKindSnapshot, packageManager: PackageManager): AppKindResult {
+  const pubspec = parsePubspec(s.pubspecYaml);
+  if (pubspec?.isFlutter) {
+    return {
+      kind: "flutter",
+      framework: "flutter",
+      buildCommand: "flutter build",
+      serverBlockers: [],
+      nextWarnings: [],
+    };
+  }
+
   const pkg = parseJson(s.packageJson) as PackageJson | null;
   const p = pkg ?? {};
   const hasCapPkg = Boolean(dep(p, "@capacitor/core") || dep(p, "@capacitor/cli"));

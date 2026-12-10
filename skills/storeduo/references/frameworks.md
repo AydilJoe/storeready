@@ -46,3 +46,11 @@ Capacitor bundles a static folder (`webDir`) containing `index.html`. Use these 
 ## Non-JS Static Generators (Hugo, Jekyll, Eleventy, Rust/WASM)
 - `storeduo init` creates a minimal `package.json` for Capacitor and runs your custom `--build-cmd` (e.g. `hugo`, `bundle exec jekyll build`) before `npx cap sync`.
 - Ensure the GitHub Actions workflow installs any non-Node build tool if required (or pre-installs it in the build command).
+
+## Flutter (`pubspec.yaml` + `sdk: flutter`)
+- `storeduo check` auto-detects Flutter projects, parses `pubspec.yaml` (`version: X.Y.Z+N`), reads Android `applicationId` and iOS `PRODUCT_BUNDLE_IDENTIFIER`, checks `android/app/build.gradle(.kts)` for `key.properties` release signing, and flags missing iOS `Info.plist` usage descriptions (`NSCameraUsageDescription`, `NSFaceIDUsageDescription`, etc.) for detected plugins.
+- `storeduo init` skips Capacitor scaffolding, safely auto-patches standard Flutter `android/app/build.gradle(.kts)` files to load `android/key.properties` for release signing (adding `android/key.properties` to `.gitignore`), and emits Flutter GitHub Actions workflows (`subosito/flutter-action@v2`), optional PR CI (`flutter analyze`, `flutter test`, `flutter build apk --release`), and a Flutter `fastlane/Fastfile` targeting `ios/Runner.xcworkspace`.
+- Pass `--flutter-version 3.29.0` (or commit `.fvmrc`) to pin a specific Flutter SDK version; otherwise CI uses the `stable` channel.
+- Pass `--icon path/to/1024x1024.png` to validate and copy the icon and generate `flutter_launcher_icons.yaml`, then run `dart run flutter_launcher_icons` to update native icons.
+- Uses the exact same 8 GitHub Secrets (5 Android + 3 iOS) and supports `ios_lane: build-only` (unsigned `Runner-unsigned.ipa` for free AltStore sideloading).
+

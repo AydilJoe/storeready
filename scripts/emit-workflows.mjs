@@ -40,6 +40,13 @@ const matrix = [
       },
     },
   ],
+  ["flutter-tag-both", { ...base, runtime: "flutter" }],
+  ["flutter-cadence-both", { ...base, runtime: "flutter", trigger: "cadence", releaseBranch: "main" }],
+  ["flutter-branch-main", { ...base, runtime: "flutter", trigger: "branch", releaseBranch: "main" }],
+  ["flutter-android-only", { ...base, runtime: "flutter", ios: false }],
+  ["flutter-ios-only", { ...base, runtime: "flutter", android: false }],
+  ["flutter-pinned-ci", { ...base, runtime: "flutter", flutterVersion: "3.29.0", ci: true }],
+  ["flutter-monorepo-ci", { ...base, runtime: "flutter", subdir: "apps/mobile", ci: true }],
 ];
 
 let emitted = 0;

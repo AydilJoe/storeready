@@ -15,6 +15,10 @@ import {
 } from "../lib/capacitorize.js";
 import { detect } from "../lib/detect.js";
 import {
+  generateFlutterLauncherIconsConfig,
+  patchAndroidGradleSigning,
+} from "../lib/flutter.js";
+import {
   buildCommandFor,
   generateFiles,
   validateOptions,
@@ -35,6 +39,7 @@ export interface InitArgs {
   buildCmd?: string;
   platforms?: string;
   pm?: string;
+  flutterVersion?: string;
   trigger?: string;
   branch?: string;
   icon?: string;
@@ -89,6 +94,7 @@ export function runInit(args: InitArgs): number {
 
   const local = readLocalSnapshot(target);
   const detection = detect(local.snapshot);
+  const isFlutter = detection.kind === "flutter";
 
   if (detection.kind === "needs-server" && !(args.buildCmd && args.webDir)) {
     return fail(args.json, [
@@ -100,16 +106,18 @@ export function runInit(args: InitArgs): number {
   const warnings: string[] = [];
   const planned: PlannedWrite[] = [];
 
-  const needsCapacitor = detection.kind !== "capacitor";
-  const effectivePm: PackageManager =
-    (args.pm as PackageManager | undefined) ??
-    (detection.packageManager === "none" ? "npm" : detection.packageManager);
+  const needsCapacitor = !isFlutter && detection.kind !== "capacitor";
+  const effectivePm: PackageManager = isFlutter
+    ? "none"
+    : (args.pm as PackageManager | undefined) ??
+      (detection.packageManager === "none" ? "npm" : detection.packageManager);
 
   const webDir = args.webDir ?? detection.webDir ?? detection.detectedWebDir;
-  const buildCommand =
-    args.buildCmd ??
-    detection.detectedBuildCommand ??
-    (detection.hasBuildScript ? buildCommandFor(effectivePm) : detection.suggested.buildCommand);
+  const buildCommand = isFlutter
+    ? "flutter build"
+    : args.buildCmd ??
+      detection.detectedBuildCommand ??
+      (detection.hasBuildScript ? buildCommandFor(effectivePm) : detection.suggested.buildCommand);
 
   // 1. Capacitor scaffolding if not already a full Capacitor repo
   if (needsCapacitor) {
@@ -198,8 +206,40 @@ export function runInit(args: InitArgs): number {
     }
   }
 
-  // 2. Optional icon copy + Easy Mode assets config
+  // 1b. Flutter Android Gradle release signing patch (safe auto-patch for standard templates)
+  if (isFlutter && platforms.android && local.snapshot.androidBuildGradle && !detection.androidGradleSigningConfigured) {
+    const patch = patchAndroidGradleSigning(
+      local.snapshot.androidBuildGradle.name,
+      local.snapshot.androidBuildGradle.text,
+    );
+    if (patch.edited && patch.content) {
+      planned.push({
+        absPath: join(local.appDir, local.snapshot.androidBuildGradle.name),
+        displayPath: local.subdir
+          ? `${local.subdir}/${local.snapshot.androidBuildGradle.name}`
+          : local.snapshot.androidBuildGradle.name,
+        content: patch.content,
+        overwriteExisting: true,
+      });
+      const giPath = join(local.appDir, ".gitignore");
+      const existingGi = existsSync(giPath) ? readFileSync(giPath, "utf8") : undefined;
+      const updatedGi = appendGitignore(existingGi, "android/key.properties");
+      if (updatedGi !== existingGi) {
+        planned.push({
+          absPath: giPath,
+          displayPath: local.subdir ? `${local.subdir}/.gitignore` : ".gitignore",
+          content: updatedGi,
+          overwriteExisting: true,
+        });
+      }
+    } else if (patch.reason && patch.reason !== "already-configured") {
+      warnings.push(patch.reason);
+    }
+  }
+
+  // 2. Optional icon copy + Easy Mode assets config (Capacitor) or flutter_launcher_icons.yaml (Flutter)
   let assetsConfig: EasyModeAssets | undefined;
+  let flutterIconConfigured = false;
   if (args.icon) {
     const iconAbs = resolve(args.icon);
     if (!existsSync(iconAbs)) {
@@ -213,25 +253,46 @@ export function runInit(args: InitArgs): number {
     warnings.push(...iconCheck.warnings);
 
     const assetDir = chooseAssetDir(local.snapshot.root, local.snapshot.assetFiles);
-    const destRel = `${assetDir}/logo.png`;
-    planned.push({
-      absPath: join(local.appDir, destRel),
-      displayPath: local.subdir ? `${local.subdir}/${destRel}` : destRel,
-      binary: bytes,
-      overwriteExisting: args.force,
-    });
-    const defaultLightBg = detection.pwa?.backgroundColor ?? detection.pwa?.themeColor ?? "#ffffff";
-    assetsConfig = {
-      assetPath: assetDir,
-      iconBackground: args.iconBg ?? defaultLightBg,
-      splashBackground: args.splashBg ?? defaultLightBg,
-      splashBackgroundDark: args.splashDark ?? "#111111",
-    };
+    if (isFlutter) {
+      const destRel = `${assetDir}/icon.png`;
+      planned.push({
+        absPath: join(local.appDir, destRel),
+        displayPath: local.subdir ? `${local.subdir}/${destRel}` : destRel,
+        binary: bytes,
+        overwriteExisting: args.force,
+      });
+      const iconBg = args.iconBg ?? "#ffffff";
+      planned.push({
+        absPath: join(local.appDir, "flutter_launcher_icons.yaml"),
+        displayPath: local.subdir ? `${local.subdir}/flutter_launcher_icons.yaml` : "flutter_launcher_icons.yaml",
+        content: generateFlutterLauncherIconsConfig(destRel, iconBg),
+        overwriteExisting: args.force,
+      });
+      flutterIconConfigured = true;
+    } else {
+      const destRel = `${assetDir}/logo.png`;
+      planned.push({
+        absPath: join(local.appDir, destRel),
+        displayPath: local.subdir ? `${local.subdir}/${destRel}` : destRel,
+        binary: bytes,
+        overwriteExisting: args.force,
+      });
+      const defaultLightBg = detection.pwa?.backgroundColor ?? detection.pwa?.themeColor ?? "#ffffff";
+      assetsConfig = {
+        assetPath: assetDir,
+        iconBackground: args.iconBg ?? defaultLightBg,
+        splashBackground: args.splashBg ?? defaultLightBg,
+        splashBackgroundDark: args.splashDark ?? "#111111",
+      };
+    }
   }
 
   // 3. Release workflow, optional CI workflow, Fastfile, and Play changelog
   const trigger = (args.trigger ?? "tag") as ReleaseTrigger;
+  const flutterVersion = args.flutterVersion ?? detection.flutterVersion;
   const setupOptions: SetupOptions = {
+    ...(isFlutter ? { runtime: "flutter" as const } : {}),
+    ...(isFlutter && flutterVersion ? { flutterVersion } : {}),
     android: platforms.android,
     ios: platforms.ios,
     buildCommand,
@@ -293,16 +354,30 @@ export function runInit(args: InitArgs): number {
           ? "bun install"
           : "npm install";
 
-  const nextSteps = [
-    ...(needsCapacitor ? [`Run \`${installCmd}\` to install Capacitor and update the lockfile.`] : []),
-    `Run \`${buildCommand}\` and confirm index.html exists in \`${webDir ?? "your webDir"}\`.`,
-    "Run `storeduo secrets --check` and configure missing GitHub Secrets (or test iOS free first with `ios_lane: build-only` for AltStore).",
-    trigger === "branch"
-      ? `Push to \`${setupOptions.releaseBranch}\` (or run Actions -> Store release) to build and upload.`
-      : trigger === "cadence"
-        ? `Bump package.json minor version on \`${setupOptions.releaseBranch}\` for immediate release, let patch bumps ship on the weekly schedule, or push a \`v*\` tag.`
-        : "Push a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) or run Actions -> Store release.",
-  ];
+  const versionSource = isFlutter ? "pubspec.yaml" : "package.json";
+  const nextSteps = isFlutter
+    ? [
+        "Run `flutter pub get` and verify `flutter analyze` / `flutter test` pass.",
+        ...(flutterIconConfigured
+          ? ["Add `flutter_launcher_icons` to dev_dependencies and run `dart run flutter_launcher_icons` to generate native icons."]
+          : []),
+        "Run `storeduo secrets --check` and configure missing GitHub Secrets (or test iOS free first with `ios_lane: build-only` for AltStore).",
+        trigger === "branch"
+          ? `Push to \`${setupOptions.releaseBranch}\` (or run Actions -> Store release) to build and upload.`
+          : trigger === "cadence"
+            ? `Bump ${versionSource} minor version on \`${setupOptions.releaseBranch}\` for immediate release, let patch bumps ship on the weekly schedule, or push a \`v*\` tag.`
+            : "Push a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) or run Actions -> Store release.",
+      ]
+    : [
+        ...(needsCapacitor ? [`Run \`${installCmd}\` to install Capacitor and update the lockfile.`] : []),
+        `Run \`${buildCommand}\` and confirm index.html exists in \`${webDir ?? "your webDir"}\`.`,
+        "Run `storeduo secrets --check` and configure missing GitHub Secrets (or test iOS free first with `ios_lane: build-only` for AltStore).",
+        trigger === "branch"
+          ? `Push to \`${setupOptions.releaseBranch}\` (or run Actions -> Store release) to build and upload.`
+          : trigger === "cadence"
+            ? `Bump ${versionSource} minor version on \`${setupOptions.releaseBranch}\` for immediate release, let patch bumps ship on the weekly schedule, or push a \`v*\` tag.`
+            : "Push a version tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) or run Actions -> Store release.",
+      ];
 
   if (args.json) {
     console.log(

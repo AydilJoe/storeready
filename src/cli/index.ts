@@ -24,7 +24,7 @@ function pkgVersion(): string {
   }
 }
 
-const HELP = `storeduo v${pkgVersion()} — Wrap any web app with Capacitor and ship via GitHub Actions.
+const HELP = `storeduo v${pkgVersion()} — Ship any Capacitor or Flutter app to the App Store and Google Play via GitHub Actions.
 
 Usage:
   storeduo check [--dir <path>] [--json]
@@ -42,6 +42,7 @@ Init options:
   --build-cmd <cmd>     Single-line build command (e.g. "npm run build")
   --platforms <list>    Comma-separated: android,ios (default: android,ios)
   --pm <name>           Package manager: npm|pnpm|yarn|yarn-berry|bun|none
+  --flutter-version <v> Pin Flutter SDK version in CI (default: .fvmrc or stable)
   --trigger <mode>      Release trigger: tag (default), cadence (Duitful-style), or branch
   --branch <name>       Release branch for cadence/branch triggers (default: main)
   --ci                  Also generate PR & main CI workflow (.github/workflows/storeduo-ci.yml)
@@ -92,6 +93,7 @@ export function main(argv: string[]): number {
             "build-cmd": { type: "string" },
             platforms: { type: "string" },
             pm: { type: "string" },
+            "flutter-version": { type: "string" },
             trigger: { type: "string" },
             branch: { type: "string" },
             ci: { type: "boolean", default: false },
@@ -114,6 +116,7 @@ export function main(argv: string[]): number {
           buildCmd: values["build-cmd"],
           platforms: values.platforms,
           pm: values.pm,
+          flutterVersion: values["flutter-version"],
           trigger: values.trigger,
           branch: values.branch,
           ci: values.ci,

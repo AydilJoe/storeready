@@ -11,6 +11,15 @@ import {
 } from "./appkind.js";
 import { APP_ID_RE } from "./capacitorize.js";
 import {
+  extractAndroidAppId,
+  extractFlutterAppName,
+  extractFvmFlutterVersion,
+  extractIosBundleId,
+  hasGradleKeyPropertiesSigning,
+  isValidFlutterVersion,
+  parsePubspec,
+} from "./flutter.js";
+import {
   buildCommandFor,
   defaultOptions,
   type PackageManager,
@@ -36,6 +45,16 @@ export interface RepoSnapshot extends AppKindSnapshot {
   webManifest?: { path: string; text: string };
   /** Optional index.html content for viewport / safe-area checks. */
   indexHtml?: string;
+  /** Optional Flutter Android build.gradle or build.gradle.kts. */
+  androidBuildGradle?: { name: string; text: string };
+  /** Optional Flutter AndroidManifest.xml. */
+  androidManifest?: string;
+  /** Optional Flutter ios/Runner.xcodeproj/project.pbxproj. */
+  iosPbxproj?: string;
+  /** Optional Flutter ios/Runner/Info.plist. */
+  iosInfoPlist?: string;
+  /** Optional .fvmrc JSON for pinned Flutter SDK version. */
+  fvmrc?: string;
 }
 
 export interface Finding {
@@ -47,12 +66,16 @@ export interface Finding {
 export interface Detection {
   kind: AppKind;
   appId?: string;
+  androidAppId?: string;
+  iosBundleId?: string;
   appName?: string;
   webDir?: string;
   detectedWebDir?: string;
   detectedBuildCommand?: string;
   capacitorConfigFile?: string;
   capacitorVersion?: string;
+  flutterVersion?: string;
+  androidGradleSigningConfigured?: boolean;
   framework: Framework;
   nextStaticExport?: boolean;
   version?: string;
@@ -134,6 +157,11 @@ export function detect(s: RepoSnapshot): Detection {
   const pkg = parsePackageJson(s.packageJson);
   const packageManager = detectPackageManager(s.root);
   const classification = classifyApp(s, packageManager);
+
+  if (classification.kind === "flutter") {
+    return detectFlutter(s);
+  }
+
   const suggested: SetupOptions = {
     ...defaultOptions(),
     packageManager: packageManager === "none" && classification.kind === "static-html" ? "npm" : packageManager,
@@ -382,6 +410,185 @@ export function detect(s: RepoSnapshot): Detection {
     nodeVersions,
     serverBlockers: classification.serverBlockers,
     ...(pwa ? { pwa } : {}),
+    findings,
+    reviewFindings,
+    suggested,
+  };
+}
+
+function detectFlutter(s: RepoSnapshot): Detection {
+  const findings: Finding[] = [];
+  const pubspec = parsePubspec(s.pubspecYaml)!;
+  const androidAppId = extractAndroidAppId(s.androidBuildGradle?.text);
+  const iosBundleId = extractIosBundleId(s.iosPbxproj);
+  const appId = androidAppId ?? iosBundleId;
+  const appName = extractFlutterAppName({
+    infoPlist: s.iosInfoPlist,
+    androidManifest: s.androidManifest,
+    pubspecName: pubspec.name,
+  });
+  const flutterVersion = extractFvmFlutterVersion(s.fvmrc);
+  const hasAndroidDir = s.root.includes("android/");
+  const hasIosDir = s.root.includes("ios/");
+  const androidGradleSigningConfigured = s.androidBuildGradle
+    ? hasGradleKeyPropertiesSigning(s.androidBuildGradle.text)
+    : undefined;
+
+  findings.push({
+    level: "ok",
+    title: `Flutter project found (pubspec.yaml)`,
+    detail: flutterVersion ? `Pinned Flutter SDK (.fvmrc): ${flutterVersion}` : "Will use Flutter stable channel in CI.",
+  });
+
+  // Version check
+  if (!pubspec.version) {
+    findings.push({
+      level: "blocker",
+      title: "pubspec.yaml has no version",
+      detail: 'Add "version: 1.0.0+1" to pubspec.yaml. The stores show it, and each release must raise it.',
+    });
+  } else if (!isValidFlutterVersion(pubspec.version)) {
+    findings.push({
+      level: "blocker",
+      title: `Version "${pubspec.version}" won't work in the stores`,
+      detail: "Use X.Y.Z or X.Y.Z+build (e.g. 1.0.0+1). Apple refuses letters and suffixes like -beta.",
+    });
+  }
+
+  // App ID / Bundle ID check
+  if (!appId) {
+    findings.push({
+      level: "warning",
+      title: "No Android applicationId or iOS bundle identifier detected",
+      detail:
+        "Ensure android/app/build.gradle(.kts) sets applicationId and ios/Runner.xcodeproj/project.pbxproj sets PRODUCT_BUNDLE_IDENTIFIER.",
+    });
+  } else {
+    if (!APP_ID_RE.test(appId)) {
+      findings.push({
+        level: "blocker",
+        title: `"${appId}" isn't a valid app ID`,
+        detail: "Use reverse-domain style (e.g. com.yourname.yourapp).",
+      });
+    } else if (appId.startsWith("com.example")) {
+      findings.push({
+        level: "warning",
+        title: `App ID ${appId} is a placeholder`,
+        detail:
+          "The stores refuse com.example.* IDs and tie your app to its ID permanently. Change it in Android and iOS before uploading.",
+      });
+    } else {
+      findings.push({ level: "ok", title: `App ID ${appId}` });
+    }
+    if (androidAppId && iosBundleId && androidAppId !== iosBundleId) {
+      findings.push({
+        level: "warning",
+        title: `Android applicationId (${androidAppId}) differs from iOS bundle ID (${iosBundleId})`,
+        detail: "This works if intentional, but most apps use the same reverse-domain ID on both stores.",
+      });
+    }
+  }
+
+  // Native platform folders
+  if (!hasAndroidDir || !hasIosDir) {
+    const missing = [!hasAndroidDir ? "android/" : "", !hasIosDir ? "ios/" : ""].filter(Boolean).join(" and ");
+    findings.push({
+      level: "warning",
+      title: `Missing native folder(s): ${missing}`,
+      detail: "Run `flutter create --platforms=android,ios .` if you plan to ship to both stores.",
+    });
+  }
+
+  // Android release signing check
+  if (hasAndroidDir && s.androidBuildGradle && !androidGradleSigningConfigured) {
+    findings.push({
+      level: "warning",
+      title: `${s.androidBuildGradle.name} doesn't load key.properties for release signing`,
+      detail:
+        "Flutter defaults to signing release builds with the debug key. Run `storeduo init` to auto-patch standard Flutter Gradle files, or configure key.properties manually.",
+    });
+  } else if (androidGradleSigningConfigured) {
+    findings.push({
+      level: "ok",
+      title: "Android Gradle release signing loads key.properties",
+    });
+  }
+
+  // Icon check
+  const assets = s.assetFiles ?? [];
+  const hasLauncherIconsPkg =
+    pubspec.dependencies.includes("flutter_launcher_icons") ||
+    pubspec.devDependencies.includes("flutter_launcher_icons");
+  const hasIconFile =
+    assets.some((f) => /^(icon-only|icon|logo)\.(png|jpe?g|svg)$/i.test(f)) ||
+    s.root.includes("flutter_launcher_icons.yaml");
+  if (!hasIconFile && !hasLauncherIconsPkg) {
+    findings.push({
+      level: "warning",
+      title: "No custom app icon config detected",
+      detail:
+        "Pass --icon <path-to-1024x1024.png> to storeduo init to copy a verified icon and generate flutter_launcher_icons.yaml.",
+    });
+  }
+
+  if ((s.fastlaneFiles ?? []).includes("Fastfile")) {
+    findings.push({
+      level: "warning",
+      title: "You already have a fastlane/Fastfile",
+      detail: "storeduo init will keep it unless you pass --force.",
+    });
+  }
+  if ((s.workflowFiles ?? []).includes("storeduo.yml")) {
+    findings.push({
+      level: "ok",
+      title: "storeduo's workflow is already in this repo",
+      detail: "Run storeduo init --force to update it to the latest version.",
+    });
+  }
+
+  if (s.treeTruncated) {
+    findings.push({
+      level: "warning",
+      title: "File tree scan was capped",
+      detail: "Large repository: some nested files were not inspected automatically.",
+    });
+  }
+
+  const reviewFindings = checkStoreReview({
+    kind: "flutter",
+    pubspecYaml: s.pubspecYaml,
+    iosInfoPlist: s.iosInfoPlist,
+    tree: s.tree,
+  });
+
+  const suggested: SetupOptions = {
+    ...defaultOptions(),
+    runtime: "flutter",
+    ...(flutterVersion ? { flutterVersion } : {}),
+    android: hasAndroidDir || !hasIosDir,
+    ios: hasIosDir || !hasAndroidDir,
+    buildCommand: "flutter build",
+    packageManager: "none",
+    androidCommitted: hasAndroidDir,
+    iosCommitted: hasIosDir,
+    ...(s.subdir ? { subdir: s.subdir } : {}),
+  };
+
+  return {
+    kind: "flutter",
+    appId,
+    androidAppId,
+    iosBundleId,
+    appName,
+    detectedBuildCommand: "flutter build",
+    flutterVersion,
+    androidGradleSigningConfigured,
+    framework: "flutter",
+    version: pubspec.versionName,
+    packageManager: "none",
+    hasBuildScript: false,
+    nodeVersions: ["24"],
+    serverBlockers: [],
     findings,
     reviewFindings,
     suggested,

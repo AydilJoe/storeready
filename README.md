@@ -1,15 +1,15 @@
 # storeduo
 
-**CLI + Agent Skill** to wrap any existing web app with Capacitor and ship it to the Apple App Store (TestFlight) and Google Play from GitHub Actions — without a Mac.
+**CLI + Agent Skill** to ship **Flutter** apps and **Capacitor**-wrapped web apps/PWAs to the Apple App Store (TestFlight) and Google Play from GitHub Actions — without a Mac.
 
-Give [`skills/storeduo/`](skills/storeduo/SKILL.md) to your AI coding agent (Claude Code, Cursor, Codex, Antigravity, etc.) on any existing web project. Once set up, every future release builds, signs, and uploads automatically on GitHub Actions.
+Give [`skills/storeduo/`](skills/storeduo/SKILL.md) to your AI coding agent (Claude Code, Cursor, Codex, Antigravity, etc.) on any Flutter or web project. Once set up, every future release builds, signs, and uploads automatically on GitHub Actions.
 
 ## How it works
 
-1. **Audit:** `storeduo check --json` classifies your web project, checks for server-only blockers (e.g. Next.js API routes / Server Actions), and flags App Store & Google Play review items (Apple 4.2, privacy policy, account deletion, IAP, offline fallback).
-2. **Wrap & generate:** `storeduo init` adds Capacitor (`capacitor.config.json`, `package.json` dependencies) and generates a smoke-tested `.github/workflows/storeduo.yml`, `fastlane/Fastfile`, and Play release notes.
+1. **Audit:** `storeduo check --json` classifies your project (`flutter`, `capacitor`, `web-build`, `static-html`, etc.), checks for blockers (Gradle signing, missing version, Next.js API routes / Server Actions), and flags App Store & Google Play review items (iOS usage descriptions, privacy policy, account deletion, IAP).
+2. **Configure & generate:** `storeduo init` generates smoke-tested `.github/workflows/storeduo.yml`, optional PR CI (`.github/workflows/storeduo-ci.yml`), `fastlane/Fastfile`, and Play release notes — plus Capacitor scaffolding for web apps or Android `key.properties` signing & `flutter_launcher_icons.yaml` for Flutter apps.
 3. **One-time store & secrets setup:** Your agent guides you through App Store Connect, Google Play Console, and uploading the required GitHub Secrets via `gh secret set`, verified with `storeduo secrets --check`.
-4. **Auto-deploy forever:** Push a `v*` tag (or push to `main` if using `--trigger branch`) and GitHub Actions builds and uploads signed `.aab` and `.ipa` releases automatically.
+4. **Auto-deploy forever:** Push a `v*` tag (or use `--trigger cadence` / `--trigger branch`) and GitHub Actions builds and uploads signed `.aab` and `.ipa` releases automatically.
 
 ---
 
@@ -122,7 +122,8 @@ Run `storeduo secrets --check` to see which secrets your workflow needs. See [`s
 
 ## Supported projects
 
-- **Frameworks with static output:** Vite (React, Vue, Lovable, Bolt, v0, Replit), Next.js (`output: "export"`), Astro, Nuxt (`generate`), SvelteKit (`adapter-static`), Angular, Create React App, Vue CLI, Eleventy, Hugo, Jekyll, and plain HTML/CSS/JS.
+- **Flutter:** Native Dart/Flutter apps (`pubspec.yaml` with `sdk: flutter`) — auto-detects Android `applicationId`, iOS bundle ID, `.fvmrc` Flutter version, Gradle `key.properties` release signing, and iOS `Info.plist` usage descriptions.
+- **Web frameworks with static output (Capacitor):** Vite (React, Vue, Lovable, Bolt, v0, Replit), Next.js (`output: "export"`), Astro, Nuxt (`generate`), SvelteKit (`adapter-static`), Angular, Create React App, Vue CLI, Eleventy, Hugo, Jekyll, and plain HTML/CSS/JS.
 - **Monorepos:** Supported via `--dir <subdir>`.
 - **Package managers:** npm, pnpm, Yarn (v1 & Berry, excluding Plug'n'Play), Bun, or custom non-JS builds (`--pm none`).
 - **Server-only apps (`needs-server`):** Next.js API routes / Server Actions / middleware / SSR, Django, Rails, Laravel, Express, Fastify, etc. are detected with exact file blockers so your agent can point the static frontend at a hosted backend.
@@ -136,14 +137,14 @@ npm install
 npm test                # vitest unit + CLI integration + Skill integrity tests
 npm run typecheck       # tsc --noEmit
 npm run build           # compile src/ -> dist/
-npm run lint:workflows  # emit 12 generated workflow variants for actionlint
+npm run lint:workflows  # emit generated workflow variants for actionlint
 ```
 
 CI (`.github/workflows/ci.yml`) runs tests, typecheck, build, `actionlint` over all emitted workflow variants, and a clean `npm pack` tarball smoke test. Smoke builds (`.github/workflows/smoke.yml`) run the compiled CLI against real fixture apps (`vite-react`, `plain-html`, `monorepo-web`) and verify signed `.aab` bundles with `jarsigner -verify`.
 
 | Path | Role |
 | --- | --- |
-| `src/lib/` | Pure modules (no I/O): `detect.ts`, `appkind.ts`, `capacitorize.ts`, `generate.ts`, `review.ts`, `png.ts`, `input.ts` |
+| `src/lib/` | Pure modules (no I/O): `detect.ts`, `appkind.ts`, `flutter.ts`, `capacitorize.ts`, `generate.ts`, `review.ts`, `png.ts`, `input.ts` |
 | `src/cli/` | Zero-dependency Node CLI (`check`, `init`, `verify-icon`, `secrets`, `skill-path`) |
 | `skills/storeduo/` | Agent Skill (`SKILL.md` + `references/store-setup.md`, `secrets.md`, `frameworks.md`) |
 | `tests/fixtures/apps/` | Small real fixture apps used by CLI tests and `.github/workflows/smoke.yml` |

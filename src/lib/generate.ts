@@ -7,6 +7,7 @@
 
 export type PackageManager = "npm" | "pnpm" | "yarn" | "yarn-berry" | "bun" | "none";
 export type ReleaseTrigger = "tag" | "branch" | "cadence";
+export type AppRuntime = "capacitor" | "flutter";
 
 export interface EasyModeAssets {
   assetPath: "assets" | "resources";
@@ -16,6 +17,10 @@ export interface EasyModeAssets {
 }
 
 export interface SetupOptions {
+  /** Target mobile runtime: "capacitor" (default) or "flutter". */
+  runtime?: AppRuntime;
+  /** Optional pinned Flutter SDK version (e.g. "3.29.0"); omitted uses stable channel. */
+  flutterVersion?: string;
   android: boolean;
   ios: boolean;
   /** One shell line that builds the web app into the Capacitor webDir. */
@@ -156,23 +161,36 @@ export function requiredSecrets(o: Pick<SetupOptions, "android" | "ios">): Secre
   return list;
 }
 
+const FLUTTER_VERSION_RE = /^[A-Za-z0-9._-]{1,40}$/;
+
 /** Returns a list of problems; empty means the options are safe to use. */
 export function validateOptions(o: SetupOptions): string[] {
   const errors: string[] = [];
-  if (!o.android && !o.ios) errors.push("Pick at least one platform.");
-  const cmd = o.buildCommand ?? "";
-  if (!cmd.trim()) errors.push("The build command is empty.");
-  if (cmd.length > 200) errors.push("The build command is longer than 200 characters.");
-  // One line only: it is written into a YAML block, and a line break or a
-  // control character would change the workflow's structure.
-  if (/[\u0000-\u001f\u007f]/.test(cmd)) errors.push("The build command must be a single line.");
-  // GitHub would evaluate ${{ … }} itself, which is never what someone typing
-  // a build command means.
-  if (cmd.includes("${{")) errors.push("The build command can't contain ${{ … }}.");
-  if (!["npm", "pnpm", "yarn", "yarn-berry", "bun", "none"].includes(o.packageManager)) {
-    errors.push("Unknown package manager.");
+  const runtime = o.runtime ?? "capacitor";
+  if (runtime !== "capacitor" && runtime !== "flutter") {
+    errors.push('Runtime must be "capacitor" or "flutter".');
   }
-  if (!["22", "24"].includes(o.nodeVersion)) errors.push("Node.js must be 22 or 24.");
+  if (o.flutterVersion !== undefined && o.flutterVersion !== "") {
+    if (!FLUTTER_VERSION_RE.test(o.flutterVersion)) {
+      errors.push("Invalid Flutter version.");
+    }
+  }
+  if (!o.android && !o.ios) errors.push("Pick at least one platform.");
+  if (runtime !== "flutter") {
+    const cmd = o.buildCommand ?? "";
+    if (!cmd.trim()) errors.push("The build command is empty.");
+    if (cmd.length > 200) errors.push("The build command is longer than 200 characters.");
+    // One line only: it is written into a YAML block, and a line break or a
+    // control character would change the workflow's structure.
+    if (/[\u0000-\u001f\u007f]/.test(cmd)) errors.push("The build command must be a single line.");
+    // GitHub would evaluate ${{ … }} itself, which is never what someone typing
+    // a build command means.
+    if (cmd.includes("${{")) errors.push("The build command can't contain ${{ … }}.");
+    if (!["npm", "pnpm", "yarn", "yarn-berry", "bun", "none"].includes(o.packageManager)) {
+      errors.push("Unknown package manager.");
+    }
+    if (!["22", "24"].includes(o.nodeVersion)) errors.push("Node.js must be 22 or 24.");
+  }
   if (!/^[a-z]{2,3}(-[A-Z]{2})?$/.test(o.playLanguage ?? "")) {
     errors.push("The Play language must look like en-US.");
   }
@@ -217,9 +235,10 @@ export function generateFiles(o: SetupOptions): GeneratedFile[] {
   const problems = validateOptions(o);
   if (problems.length) throw new Error(problems.join(" "));
   const subdir = o.subdir || undefined;
+  const isFlutter = (o.runtime ?? "capacitor") === "flutter";
   const files: GeneratedFile[] = [{ path: WORKFLOW_PATH, content: workflow(o) }];
   if (o.ci) files.push({ path: CI_WORKFLOW_PATH, content: ciWorkflow(o) });
-  if (o.ios) files.push({ path: fastfilePath(subdir), content: FASTFILE });
+  if (o.ios) files.push({ path: fastfilePath(subdir), content: isFlutter ? FLUTTER_FASTFILE : FASTFILE });
   if (o.android) files.push({ path: changelogPath(o.playLanguage, subdir), content: "Bug fixes and improvements.\n" });
   return files;
 }
@@ -318,10 +337,33 @@ function usesPrepareJob(o: SetupOptions): boolean {
   return trigger === "tag" || trigger === "cadence";
 }
 
+function isFlutter(o: SetupOptions): boolean {
+  return (o.runtime ?? "capacitor") === "flutter";
+}
+
+function versionFilePath(o: SetupOptions): string {
+  const file = isFlutter(o) ? "pubspec.yaml" : "package.json";
+  return o.subdir ? `${o.subdir}/${file}` : file;
+}
+
+function flutterSetup(o: SetupOptions): string {
+  const lines = [
+    `      - uses: subosito/flutter-action@v2`,
+    `        with:`,
+  ];
+  if (o.flutterVersion) {
+    lines.push(`          flutter-version: "${o.flutterVersion}"`);
+  } else {
+    lines.push(`          channel: stable`);
+  }
+  lines.push(`          cache: true`);
+  return lines.join("\n");
+}
+
 function workflow(o: SetupOptions): string {
   const trigger = o.trigger ?? "tag";
   const branch = o.releaseBranch ?? "main";
-  const pkgPath = o.subdir ? `${o.subdir}/package.json` : "package.json";
+  const versionPath = versionFilePath(o);
   const inputs: string[] = [];
 
   if (o.android && o.ios) {
@@ -370,7 +412,7 @@ ${inputs.join("\n")}`
     triggerBlock = `  push:
     tags: ["v*"]
     branches: ["${branch}"]
-    paths: ["${pkgPath}"]
+    paths: ["${versionPath}"]
   schedule:
     - cron: "17 3 * * 2"     # Weekly on Tuesday 03:17 UTC for patch bumps`;
     headerComment = `# Made by storeduo. Duitful-style release cadence: minor bumps on ${branch} ship immediately, patch bumps ship weekly, and v* tags ship on demand.`;
@@ -381,8 +423,8 @@ ${inputs.join("\n")}`
 
   const jobs: string[] = [];
   if (usesPrepareJob(o)) jobs.push(prepareJob(o));
-  if (o.android) jobs.push(androidJob(o));
-  if (o.ios) jobs.push(iosJob(o));
+  if (o.android) jobs.push(isFlutter(o) ? flutterAndroidJob(o) : androidJob(o));
+  if (o.ios) jobs.push(isFlutter(o) ? flutterIosJob(o) : iosJob(o));
   if (trigger === "cadence") jobs.push(tagJob(o));
 
   return `${headerComment}
@@ -406,7 +448,15 @@ ${jobs.join("\n\n")}
 
 function prepareJob(o: SetupOptions): string {
   const trigger = o.trigger ?? "tag";
-  const pkgPath = o.subdir ? `${o.subdir}/package.json` : "package.json";
+  const flutter = isFlutter(o);
+  const versionPath = versionFilePath(o);
+  const readVersionCmd = flutter
+    ? `version=$(sed -nE "s/^version:[[:space:]]*['\\"]?([0-9]+\\.[0-9]+\\.[0-9]+).*/\\1/p" "${versionPath}" | head -1)`
+    : `version=$(node -p "require('./${versionPath}').version || ''")`;
+  const readBeforeCmd = flutter
+    ? `before=$(git show "$BEFORE_SHA:${versionPath}" | sed -nE "s/^version:[[:space:]]*['\\"]?([0-9]+\\.[0-9]+\\.[0-9]+).*/\\1/p" | head -1)`
+    : `before=$(git show "$BEFORE_SHA:${versionPath}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).version||'')}catch{}})")`;
+
   const cadenceLogic =
     trigger === "cadence"
       ? `
@@ -420,7 +470,7 @@ function prepareJob(o: SetupOptions): string {
             elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
               before=""
               if git fetch -q --depth=1 origin "$BEFORE_SHA" 2>/dev/null; then
-                before=$(git show "$BEFORE_SHA:${pkgPath}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s).version||'')}catch{}})")
+                ${readBeforeCmd}
               fi
               if [ -n "$before" ] && [ "\${before%.*}" = "\${version%.*}" ]; then
                 echo "Version $before -> $version is a patch bump: waits for the weekly scheduled release."
@@ -450,16 +500,16 @@ function prepareJob(o: SetupOptions): string {
       release: \${{ steps.v.outputs.release }}
     steps:
       - uses: actions/checkout@v7
-      # package.json is the single source of truth for the release version.
+      # ${flutter ? "pubspec.yaml" : "package.json"} is the single source of truth for the release version.
       - name: Check version and release trigger
         id: v${envBlock}
         run: |
-          version=$(node -p "require('./${pkgPath}').version || ''")
-          test -n "$version" || { echo "::error::No version in ${pkgPath}"; exit 1; }
+          ${readVersionCmd}
+          test -n "$version" || { echo "::error::No version in ${versionPath}"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "${pkgPath} version: $version"
+          echo "${versionPath} version: $version"
           if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match ${pkgPath} ($version). Retag as v$version or bump ${pkgPath}."
+            echo "::error::Tag $GITHUB_REF_NAME does not match ${versionPath} ($version). Retag as v$version or bump ${versionPath}."
             exit 1
           fi
           release=true${cadenceLogic}
@@ -844,7 +894,337 @@ function tagJob(o: SetupOptions): string {
           echo "Tagged $GITHUB_SHA as v$VERSION." >> "$GITHUB_STEP_SUMMARY"`;
 }
 
+function flutterAndroidJob(o: SetupOptions): string {
+  const subdir = o.subdir || undefined;
+  const aabArtifactPath = subdir
+    ? `${subdir}/build/app/outputs/bundle/release/app-release.aab`
+    : "build/app/outputs/bundle/release/app-release.aab";
+  const mappingArtifactPath = subdir
+    ? `${subdir}/build/app/outputs/mapping/release/mapping.txt`
+    : "build/app/outputs/mapping/release/mapping.txt";
+  const defaultTrack = (o.trigger ?? "tag") === "branch" ? "internal" : "production";
+
+  return `  android:${jobHeader(o, "android")}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40${jobDefaults(o)}
+    env:
+      TRACK: \${{ inputs.play_track || '${defaultTrack}' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+${flutterSetup(o)}
+
+      # Fails in seconds with a readable list instead of 10 minutes into Gradle.
+      - name: Check signing secrets are present
+        env:
+          KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -n "$KEYSTORE_BASE64" ]   || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ]         || missing="$missing ANDROID_KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ]      || missing="$missing ANDROID_KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repo secret(s):$missing"
+            exit 1
+          fi
+
+      # Decode and open the keystore before spending minutes building.
+      - name: Verify the signing keystore and write key.properties
+        env:
+          KEYSTORE_BASE64: \${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: \${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: \${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: \${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          PW=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\\r\\n')
+          ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\\r\\n')
+          KEYPW=$(printf '%s' "$KEY_PASSWORD" | tr -d '\\r\\n')
+          ks="$RUNNER_TEMP/upload.keystore"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$ks"
+          test -s "$ks" || { echo "::error::ANDROID_KEYSTORE_BASE64 decoded to an empty file"; exit 1; }
+          if ! keytool -list -keystore "$ks" -storepass "$PW" > /dev/null 2>&1; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD does not open the keystore."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$ks" -storepass "$PW" -alias "$ALIAS" > /dev/null 2>&1; then
+            echo "::error::Keystore opens, but has no alias matching ANDROID_KEY_ALIAS."
+            exit 1
+          fi
+          type=$(keytool -list -keystore "$ks" -storepass "$PW" | sed -n 's/^Keystore type: //p')
+          if [ "$type" = "PKCS12" ] && [ "$KEYPW" != "$PW" ]; then
+            echo "::error::PKCS12 keystores use one password: set ANDROID_KEY_PASSWORD equal to ANDROID_KEYSTORE_PASSWORD."
+            exit 1
+          fi
+          cat > android/key.properties <<EOF
+          storePassword=$PW
+          keyPassword=$KEYPW
+          keyAlias=$ALIAS
+          storeFile=$ks
+          EOF
+          echo "Keystore ($type) opens; key '$ALIAS' found."
+
+      - name: Read the app ID
+        run: |
+          gradle=""
+          [ -f android/app/build.gradle.kts ] && gradle="android/app/build.gradle.kts"
+          [ -z "$gradle" ] && [ -f android/app/build.gradle ] && gradle="android/app/build.gradle"
+          test -n "$gradle" || { echo "::error::Missing android/app/build.gradle(.kts)"; exit 1; }
+          ID=$(sed -nE 's/.*applicationId[[:space:]]*=?[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\\1/p' "$gradle" | head -1)
+          test -n "$ID" || { echo "::error::No applicationId found in $gradle"; exit 1; }
+          echo "APP_ID=$ID" >> "$GITHUB_ENV"
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      # versionName from pubspec.yaml; versionCode = minutes since
+      # 1 Jan 2025 (UTC), so it always goes up and you never bump it.
+      - name: Build the signed bundle
+        run: |
+          VERSION=$(sed -nE "s/^version:[[:space:]]*['\\"]?([0-9]+\\.[0-9]+\\.[0-9]+).*/\\1/p" pubspec.yaml | head -1)
+          test -n "$VERSION" || { echo "::error::No version in pubspec.yaml"; exit 1; }
+          CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))
+          echo "ANDROID_VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          flutter build appbundle --release --build-name="$VERSION" --build-number="$CODE"
+
+      # jarsigner exits 0 even for an unsigned bundle, so check its output.
+      - name: Check the bundle is signed
+        run: |
+          AAB=build/app/outputs/bundle/release/app-release.aab
+          test -f "$AAB" || { echo "::error::$AAB was not produced"; exit 1; }
+          out=$(jarsigner -verify "$AAB" 2>&1 || true)
+          echo "$out" | head -5
+          if ! echo "$out" | grep -q "jar verified" || echo "$out" | grep -qi "unsigned"; then
+            echo "::error::The bundle is not signed — check that android/app/build.gradle(.kts) loads key.properties for release signing."
+            exit 1
+          fi
+          cert=$(keytool -printcert -jarfile "$AAB")
+          if echo "$cert" | grep -q "CN=Android Debug"; then
+            echo "::error::The bundle was signed with the Android Debug key — configure android/app/build.gradle(.kts) to use key.properties for release."
+            exit 1
+          fi
+          echo "$cert" | grep -E "Owner|SHA256"
+          ls -lh "$AAB"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-release-aab
+          retention-days: 30
+          if-no-files-found: error
+          path: ${aabArtifactPath}
+
+      - name: Upload the R8 mapping file
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-release-mapping
+          retention-days: 30
+          if-no-files-found: ignore
+          path: ${mappingArtifactPath}
+
+      - name: Prepare Google Play upload
+        id: play
+        env:
+          PLAY_JSON: \${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ "$TRACK" = "none" ]; then echo "Play upload not requested."; exit 0; fi
+          if [ -z "$PLAY_JSON" ]; then
+            echo "::warning::PLAY_SERVICE_ACCOUNT_JSON is not set; skipping Google Play upload. Download the app-release-aab artifact to upload manually."
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$PLAY_JSON" > "$RUNNER_TEMP/play.json"
+          python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$RUNNER_TEMP/play.json" \\
+            || { echo "::error::PLAY_SERVICE_ACCOUNT_JSON is not valid JSON."; exit 1; }
+          echo "ready=1" >> "$GITHUB_OUTPUT"
+
+      - uses: ruby/setup-ruby@v1
+        if: steps.play.outputs.ready == '1'
+        with:
+          ruby-version: "3.3"
+
+      - name: Upload to Google Play
+        if: steps.play.outputs.ready == '1'
+        run: |
+          gem install fastlane -v ${FASTLANE_VERSION} --no-document
+          mapping=build/app/outputs/mapping/release/mapping.txt
+          extra=()
+          [ -f "$mapping" ] && extra+=("mapping:$mapping")
+          fastlane run upload_to_play_store \\
+            package_name:"$APP_ID" \\
+            json_key:"$RUNNER_TEMP/play.json" \\
+            aab:build/app/outputs/bundle/release/app-release.aab \\
+            "\${extra[@]}" \\
+            track:"$TRACK" \\
+            release_status:completed \\
+            metadata_path:fastlane/metadata/android \\
+            skip_upload_metadata:true \\
+            skip_upload_images:true \\
+            skip_upload_screenshots:true
+          echo "Published Android versionCode $ANDROID_VERSION_CODE to Google Play ($TRACK)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Delete the keys
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.keystore" "$RUNNER_TEMP/play.json" android/key.properties`;
+}
+
+function flutterIosJob(o: SetupOptions): string {
+  const subdir = o.subdir || undefined;
+  const unsignedIpaPath = subdir ? `${subdir}/build/Runner-unsigned.ipa` : "build/Runner-unsigned.ipa";
+  const signedIpaPath = subdir ? `${subdir}/build/Runner.ipa` : "build/Runner.ipa";
+  const dsymPath = subdir ? `${subdir}/build/*.dSYM.zip` : "build/*.dSYM.zip";
+
+  return `  ios:${jobHeader(o, "ios")}
+    runs-on: xcode-27
+    timeout-minutes: 60${jobDefaults(o)}
+    env:
+      LANG: en_US.UTF-8      # fastlane refuses to run without a UTF-8 locale
+      LC_ALL: en_US.UTF-8
+      FASTLANE_SKIP_UPDATE_CHECK: "1"
+      FASTLANE_HIDE_CHANGELOG: "1"
+      FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: "120"
+      IOS_LANE: \${{ inputs.ios_lane || 'testflight' }}
+    steps:
+      - uses: actions/checkout@v7
+${flutterSetup(o)}
+
+      - name: Pick the newest stable Xcode
+        run: |
+          XCODE=$(printf '%s\\n' /Applications/Xcode_*.app | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)
+          if [ -z "$XCODE" ]; then echo "::error::No stable Xcode found on this runner"; exit 1; fi
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          MAJOR=$(xcodebuild -version | head -1 | sed -E 's/Xcode ([0-9]+).*/\\1/')
+          xcodebuild -version
+          if [ "$MAJOR" -lt 27 ]; then
+            echo "::error::Xcode $MAJOR is below the App Store minimum (27, ITMS-90725)."
+            exit 1
+          fi
+
+      # Fails in seconds instead of 15 minutes into fastlane. Skipped for
+      # build-only, which needs no Apple Developer account.
+      - name: Check signing secrets are present
+        if: env.IOS_LANE != 'build-only'
+        env:
+          ASC_KEY_ID: \${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: \${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: \${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=""
+          [ -n "$ASC_KEY_ID" ]    || missing="$missing ASC_KEY_ID"
+          [ -n "$ASC_ISSUER_ID" ] || missing="$missing ASC_ISSUER_ID"
+          [ -n "$ASC_KEY_P8" ]    || missing="$missing ASC_KEY_P8"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repo secret(s):$missing"
+            exit 1
+          fi
+
+      - name: Read the iOS bundle ID
+        run: |
+          PBX=ios/Runner.xcodeproj/project.pbxproj
+          test -f "$PBX" || { echo "::error::Missing $PBX"; exit 1; }
+          ID=$(sed -nE 's/.*PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;.*/\\1/p' "$PBX" | grep -v '\\$(' | grep -viE 'Tests$' | head -1)
+          test -n "$ID" || { echo "::error::No PRODUCT_BUNDLE_IDENTIFIER found in $PBX"; exit 1; }
+          echo "APP_ID=$ID" >> "$GITHUB_ENV"
+
+      - name: Install Flutter dependencies and build iOS assets
+        run: |
+          VERSION=$(sed -nE "s/^version:[[:space:]]*['\\"]?([0-9]+\\.[0-9]+\\.[0-9]+).*/\\1/p" pubspec.yaml | head -1)
+          test -n "$VERSION" || { echo "::error::No version in pubspec.yaml"; exit 1; }
+          CODE=$(( ($(date -u +%s) - 1735689600) / 60 ))
+          flutter pub get
+          flutter build ios --release --no-codesign --build-name="$VERSION" --build-number="$CODE"
+
+      # Answers Apple's export-compliance question for every build. Only
+      # true if the app uses no encryption beyond HTTPS.
+      - name: Patch Info.plist
+        run: |
+          PLIST=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :ITSAppUsesNonExemptEncryption false" "$PLIST" \\
+            || /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool false" "$PLIST"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+
+      - name: Install fastlane
+        run: gem install fastlane -v ${FASTLANE_VERSION} --no-document
+
+      - name: Build unsigned IPA (no Apple account needed)
+        if: env.IOS_LANE == 'build-only'
+        run: fastlane ios build_only
+
+      - name: Upload unsigned IPA (AltStore sideloading)
+        if: env.IOS_LANE == 'build-only'
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-unsigned-ipa
+          retention-days: 14
+          if-no-files-found: error
+          path: ${unsignedIpaPath}
+
+      - name: Build, sign and upload to TestFlight
+        if: env.IOS_LANE == 'testflight'
+        env:
+          ASC_KEY_ID: \${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: \${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: \${{ secrets.ASC_KEY_P8 }}
+        run: fastlane ios release_build
+
+      - name: Build and sign IPA (no upload)
+        if: env.IOS_LANE == 'signed-ipa'
+        env:
+          ASC_KEY_ID: \${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: \${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: \${{ secrets.ASC_KEY_P8 }}
+          STOREDUO_SKIP_UPLOAD: "1"
+        run: fastlane ios release_build
+
+      - name: Verify the signature
+        if: env.IOS_LANE != 'build-only'
+        run: |
+          set -euo pipefail
+          ipa=build/Runner.ipa
+          test -f "$ipa" || { echo "::error::$ipa was not produced"; exit 1; }
+          work=$(mktemp -d)
+          unzip -q "$ipa" -d "$work"
+          app="$work/Payload/Runner.app"
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app" 2>&1 | grep -E "Identifier|Authority=Apple Distribution|TeamIdentifier" || true
+          ls -lh "$ipa"
+          rm -rf "$work"
+
+      - name: Upload the signed IPA
+        if: env.IOS_LANE != 'build-only'
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-signed-ipa
+          retention-days: 30
+          if-no-files-found: error
+          path: |
+            ${signedIpaPath}
+            ${dsymPath}
+
+      - name: Keep the Xcode logs if it fails
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-build-logs
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ~/Library/Logs/gym
+            ~/Library/Logs/fastlane`;
+}
+
 function ciWorkflow(o: SetupOptions): string {
+  if (isFlutter(o)) return flutterCiWorkflow(o);
   const branch = o.releaseBranch ?? "main";
   const subdir = o.subdir || undefined;
   const androidDir = subdir ? `${subdir}/android` : "android";
@@ -910,6 +1290,54 @@ permissions:
 
 jobs:
 ${jobs.join("\n\n")}
+`;
+}
+
+function flutterCiWorkflow(o: SetupOptions): string {
+  const branch = o.releaseBranch ?? "main";
+  const buildStep = o.android
+    ? `
+      - name: Build Android release APK
+        run: flutter build apk --release`
+    : "";
+
+  const javaSetup = o.android
+    ? `      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+`
+    : "";
+
+  return `# Made by storeduo. Verifies Flutter analysis, tests, and native builds on every PR and push to ${branch}.
+name: Store CI
+
+on:
+  pull_request:
+  push:
+    branches: ["${branch}"]
+
+concurrency:
+  group: storeduo-ci-\${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  flutter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40${jobDefaults(o)}
+    steps:
+      - uses: actions/checkout@v7
+${javaSetup}${flutterSetup(o)}
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze
+      - name: Run tests
+        run: flutter test${buildStep}
 `;
 }
 
@@ -1123,3 +1551,178 @@ def package_unsigned_ipa(xcode)
   ipa
 end
 `;
+
+export const FLUTTER_FASTFILE = `# Made by storeduo. Builds, signs and uploads the Flutter iPhone app to TestFlight.
+# Runs on a throwaway GitHub macOS machine: it makes a new signing
+# certificate on every run and revokes the old ones first.
+require "base64"
+require "fileutils"
+require "shellwords"
+
+default_platform(:ios)
+
+APP_ID = ENV.fetch("APP_ID") # read from ios/Runner.xcodeproj/project.pbxproj by the workflow
+REPO_ROOT = File.expand_path("..", __dir__)
+SIGNING_DIR = File.expand_path("~/storeduo-signing")
+
+platform :ios do
+  desc "Package the unsigned Flutter Runner.app (from flutter build ios --no-codesign) as an IPA for AltStore"
+  lane :build_only do
+    ipa = package_unsigned_runner_ipa
+    UI.success("Unsigned IPA for AltStore: #{ipa}")
+  end
+
+  desc "Archive, sign, and upload to TestFlight (or stop before upload when STOREDUO_SKIP_UPLOAD=1)"
+  lane :release_build do
+    key = asc_api_key
+
+    setup_ci(force: true) # a temporary keychain for the certificate
+    revoke_old_certificates
+    get_certificates(
+      api_key: key,
+      development: false,
+      output_path: SIGNING_DIR,
+      keychain_path: File.expand_path("~/Library/Keychains/#{ENV['MATCH_KEYCHAIN_NAME'] || 'fastlane_tmp_keychain'}-db"),
+      keychain_password: ENV["MATCH_KEYCHAIN_PASSWORD"] || "",
+    )
+    get_provisioning_profile(
+      api_key: key,
+      app_identifier: APP_ID,
+      readonly: false,
+      output_path: SIGNING_DIR,
+    )
+
+    profile_path = lane_context[SharedValues::SIGH_PROFILE_PATH]
+    profile_name = lane_context[SharedValues::SIGH_NAME]
+    team_id = Array(FastlaneCore::ProvisioningProfile.parse(profile_path)["TeamIdentifier"]).first
+    UI.user_error!("sigh did not report a profile name") if profile_name.to_s.empty?
+    UI.user_error!("sigh did not report a Team ID") if team_id.to_s.empty?
+
+    update_code_signing_settings(
+      path: "ios/Runner.xcodeproj",
+      use_automatic_signing: false,
+      team_id: team_id,
+      targets: ["Runner"],
+      bundle_identifier: APP_ID,
+      code_sign_identity: "Apple Distribution",
+      profile_name: profile_name,
+    )
+
+    version = pubspec_version
+    build = utc_build_number
+
+    build_app(
+      **flutter_xcode_target,
+      scheme: "Runner",
+      configuration: "Release",
+      export_method: "app-store",
+      codesigning_identity: "Apple Distribution",
+      xcargs: "MARKETING_VERSION=#{version} CURRENT_PROJECT_VERSION=#{build}",
+      export_options: {
+        method: "app-store",
+        signingStyle: "manual",
+        teamID: team_id,
+        provisioningProfiles: { APP_ID => profile_name },
+        uploadSymbols: true,
+      },
+      output_directory: "build",
+      output_name: "Runner.ipa",
+      clean: false,
+    )
+
+    if ENV["STOREDUO_SKIP_UPLOAD"] == "1"
+      UI.success("Signed #{version} (#{build}) — IPA left in build/Runner.ipa, not uploaded.")
+      next
+    end
+
+    upload_to_testflight(
+      api_key: key,
+      app_identifier: APP_ID,
+      skip_waiting_for_build_processing: true,
+    )
+  end
+
+  private_lane :revoke_old_certificates do
+    require "spaceship"
+    raw = ENV.fetch("ASC_KEY_P8")
+    p8 = raw.include?("BEGIN PRIVATE KEY") ? raw : Base64.decode64(raw)
+    Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(
+      key_id: ENV.fetch("ASC_KEY_ID"),
+      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+      key: p8,
+    )
+    certs = Spaceship::ConnectAPI::Certificate.all.select do |c|
+      %w[DISTRIBUTION IOS_DISTRIBUTION].include?(c.certificate_type.to_s)
+    end
+    old = certs.sort_by { |c| c.expiration_date.to_s }.first([certs.count - 1, 0].max)
+    old.each do |c|
+      UI.important("Revoking old distribution certificate #{c.name} (expires #{c.expiration_date})")
+      c.delete!
+    end
+  rescue StandardError => e
+    UI.important("Skipped revoking old certificates: #{e.message}")
+  end
+end
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def flutter_xcode_target
+  if File.exist?(File.join(REPO_ROOT, "ios/Runner.xcworkspace"))
+    { workspace: "ios/Runner.xcworkspace" }
+  else
+    { project: "ios/Runner.xcodeproj" }
+  end
+end
+
+def pubspec_version
+  content = File.read(File.join(REPO_ROOT, "pubspec.yaml"))
+  m = content.match(/^version:\s*['"]?(\d+\.\d+\.\d+)/)
+  UI.user_error!("No version found in pubspec.yaml") unless m
+  m[1]
+end
+
+def utc_build_number
+  now = Time.now.utc
+  "#{now.strftime('%y%m%d')}.#{now.strftime('%H%M').to_i}"
+end
+
+def asc_api_key
+  key_content = ENV["ASC_KEY_P8"].to_s
+  UI.user_error!("ASC_KEY_P8 is empty") if key_content.strip.empty?
+  raw_pem = key_content.include?("BEGIN PRIVATE KEY")
+  app_store_connect_api_key(
+    key_id: ENV.fetch("ASC_KEY_ID"),
+    issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+    key_content: key_content,
+    is_key_content_base64: !raw_pem,
+    in_house: false,
+  )
+end
+
+def package_unsigned_runner_ipa
+  app     = File.join(REPO_ROOT, "build/ios/iphoneos/Runner.app")
+  stage   = File.join(REPO_ROOT, "build/ios-unsigned-stage")
+  out_dir = File.join(REPO_ROOT, "build")
+  ipa     = File.join(out_dir, "Runner-unsigned.ipa")
+
+  UI.user_error!("Unsigned build produced no Runner.app at #{app}") unless File.directory?(app)
+  FileUtils.rm_rf([stage, ipa])
+
+  payload_app = File.join(stage, "Payload", "Runner.app")
+  FileUtils.mkdir_p(File.dirname(payload_app))
+  FileUtils.cp_r(app, payload_app)
+
+  leftovers = Dir.glob(File.join(payload_app, "**", "{*.xcent,embedded.mobileprovision}")) +
+              Dir.glob(File.join(payload_app, "**", "_CodeSignature"))
+  leftovers.each { |p| FileUtils.rm_rf(p) }
+
+  FileUtils.mkdir_p(out_dir)
+  sh("cd #{stage.shellescape} && zip -qry #{ipa.shellescape} Payload")
+  UI.user_error!("Failed to package #{ipa}") unless File.file?(ipa)
+  FileUtils.rm_rf([stage])
+  ipa
+end
+`;
+

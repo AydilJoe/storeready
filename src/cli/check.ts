@@ -47,12 +47,20 @@ export function runCheck(args: CheckArgs): number {
   if (local.subdir) console.log(`  Monorepo subdir: ${local.subdir} (git root: ${local.gitRoot})`);
   console.log(`  Kind:            ${detection.kind}`);
   console.log(`  Framework:       ${detection.framework}`);
-  console.log(`  Package manager: ${detection.packageManager}`);
-  if (detection.appId) console.log(`  App ID:          ${detection.appId}`);
-  if (detection.webDir ?? detection.detectedWebDir) {
-    console.log(`  Web dir:         ${detection.webDir ?? detection.detectedWebDir}`);
+  if (detection.kind === "flutter") {
+    if (detection.flutterVersion) console.log(`  Flutter SDK:     ${detection.flutterVersion}`);
+    if (detection.appName) console.log(`  App name:        ${detection.appName}`);
+    if (detection.androidAppId) console.log(`  Android ID:      ${detection.androidAppId}`);
+    if (detection.iosBundleId) console.log(`  iOS bundle ID:   ${detection.iosBundleId}`);
+    if (detection.version) console.log(`  Version:         ${detection.version}`);
+  } else {
+    console.log(`  Package manager: ${detection.packageManager}`);
+    if (detection.appId) console.log(`  App ID:          ${detection.appId}`);
+    if (detection.webDir ?? detection.detectedWebDir) {
+      console.log(`  Web dir:         ${detection.webDir ?? detection.detectedWebDir}`);
+    }
+    console.log(`  Build command:   ${detection.suggested.buildCommand}`);
   }
-  console.log(`  Build command:   ${detection.suggested.buildCommand}`);
   if (detection.pwa) {
     const pwaParts = [detection.pwa.manifestPath];
     if (detection.pwa.suggestedAppName) pwaParts.push(`name="${detection.pwa.suggestedAppName}"`);
