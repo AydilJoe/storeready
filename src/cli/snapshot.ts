@@ -206,6 +206,22 @@ export function readLocalSnapshot(targetDir: string): LocalSnapshotResult {
     }
   }
 
+  // Flutter project files (if present)
+  const pubspecYaml = readTextIfSmall(join(appDir, "pubspec.yaml"), 256 * 1024);
+  const androidBuildGradle = pubspecYaml
+    ? readFirstConfig(appDir, ["android/app/build.gradle.kts", "android/app/build.gradle"])
+    : undefined;
+  const androidManifest = pubspecYaml
+    ? readTextIfSmall(join(appDir, "android/app/src/main/AndroidManifest.xml"), 128 * 1024)
+    : undefined;
+  const iosPbxproj = pubspecYaml
+    ? readTextIfSmall(join(appDir, "ios/Runner.xcodeproj/project.pbxproj"), 512 * 1024)
+    : undefined;
+  const iosInfoPlist = pubspecYaml
+    ? readTextIfSmall(join(appDir, "ios/Runner/Info.plist"), 128 * 1024)
+    : undefined;
+  const fvmrc = pubspecYaml ? readTextIfSmall(join(appDir, ".fvmrc"), 16 * 1024) : undefined;
+
   return {
     appDir,
     gitRoot,
@@ -215,6 +231,7 @@ export function readLocalSnapshot(targetDir: string): LocalSnapshotResult {
       tree,
       treeTruncated,
       packageJson,
+      pubspecYaml,
       capacitorConfig,
       nextConfig,
       viteConfig,
@@ -232,6 +249,11 @@ export function readLocalSnapshot(targetDir: string): LocalSnapshotResult {
       sourceSample: sourceSample || undefined,
       webManifest,
       indexHtml,
+      androidBuildGradle,
+      androidManifest,
+      iosPbxproj,
+      iosInfoPlist,
+      fvmrc,
     },
   };
 }
