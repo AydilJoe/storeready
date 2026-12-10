@@ -978,7 +978,7 @@ ${flutterSetup(o)}
           [ -f android/app/build.gradle.kts ] && gradle="android/app/build.gradle.kts"
           [ -z "$gradle" ] && [ -f android/app/build.gradle ] && gradle="android/app/build.gradle"
           test -n "$gradle" || { echo "::error::Missing android/app/build.gradle(.kts)"; exit 1; }
-          ID=$(sed -nE 's/.*applicationId[[:space:]]*=?[[:space:]]*["'\'']([^"'\'']+)["'\''].*/\\1/p' "$gradle" | head -1)
+          ID=$(sed -nE 's/.*applicationId[[:space:]]*=?[[:space:]]*([^[:space:]]+).*/\\1/p' "$gradle" | tr -d '"' | tr -d "'" | head -1)
           test -n "$ID" || { echo "::error::No applicationId found in $gradle"; exit 1; }
           echo "APP_ID=$ID" >> "$GITHUB_ENV"
 
@@ -1129,7 +1129,7 @@ ${flutterSetup(o)}
         run: |
           PBX=ios/Runner.xcodeproj/project.pbxproj
           test -f "$PBX" || { echo "::error::Missing $PBX"; exit 1; }
-          ID=$(sed -nE 's/.*PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;.*/\\1/p' "$PBX" | grep -v '\\$(' | grep -viE 'Tests$' | head -1)
+          ID=$(sed -nE 's/.*PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;.*/\\1/p' "$PBX" | grep -v '[$](' | grep -viE 'Tests$' | head -1)
           test -n "$ID" || { echo "::error::No PRODUCT_BUNDLE_IDENTIFIER found in $PBX"; exit 1; }
           echo "APP_ID=$ID" >> "$GITHUB_ENV"
 
