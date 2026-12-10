@@ -1678,7 +1678,7 @@ end
 
 def pubspec_version
   content = File.read(File.join(REPO_ROOT, "pubspec.yaml"))
-  m = content.match(/^version:\s*['"]?(\d+\.\d+\.\d+)/)
+  m = content.match(/^version:\\s*['"]?(\\d+\\.\\d+\\.\\d+)/)
   UI.user_error!("No version found in pubspec.yaml") unless m
   m[1]
 end
