@@ -266,7 +266,7 @@ describe("Flutter workflow & Fastfile generation", () => {
         expect(ff.content).toContain("ios/Runner.xcworkspace");
         expect(ff.content).toContain("pubspec_version");
         expect(ff.content).toContain(String.raw`/^version:\s*['"]?(\d+\.\d+\.\d+)/`);
-        expect(ff.content).toContain("DEVELOPMENT_TEAM=#{team_id}");
+        expect(ff.content).toContain("DEVELOPMENT_TEAM=#{team_id} CODE_SIGN_STYLE=Manual");
       }
     }
   });
