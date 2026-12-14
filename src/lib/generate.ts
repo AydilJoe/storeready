@@ -1129,7 +1129,7 @@ ${flutterSetup(o)}
         run: |
           PBX=ios/Runner.xcodeproj/project.pbxproj
           test -f "$PBX" || { echo "::error::Missing $PBX"; exit 1; }
-          ID=$(sed -nE 's/.*PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;.*/\\1/p' "$PBX" | grep -v '[$](' | grep -viE 'Tests$' | head -1)
+          ID=$(sed -nE 's/.*PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;.*/\\1/p' "$PBX" | grep -v '[$](' | grep -viE 'Tests$' | awk '{ print length($0) " " $0 }' | sort -n | head -1 | cut -d' ' -f2-)
           test -n "$ID" || { echo "::error::No PRODUCT_BUNDLE_IDENTIFIER found in $PBX"; exit 1; }
           echo "APP_ID=$ID" >> "$GITHUB_ENV"
 
@@ -1608,6 +1608,30 @@ platform :ios do
       profile_name: profile_name,
     )
 
+    # App extensions (a home-screen widget, a share sheet) are signed the same
+    # way, each with its own App Store profile. None found: nothing changes.
+    profiles = { APP_ID => profile_name }
+    app_extension_targets.each do |ext|
+      get_provisioning_profile(
+        api_key: key,
+        app_identifier: ext[:bundle_id],
+        readonly: false,
+        output_path: SIGNING_DIR,
+      )
+      ext_profile = lane_context[SharedValues::SIGH_NAME]
+      UI.user_error!("sigh did not report a profile name for #{ext[:bundle_id]}") if ext_profile.to_s.empty?
+      update_code_signing_settings(
+        path: "ios/Runner.xcodeproj",
+        use_automatic_signing: false,
+        team_id: team_id,
+        targets: [ext[:name]],
+        bundle_identifier: ext[:bundle_id],
+        code_sign_identity: "Apple Distribution",
+        profile_name: ext_profile,
+      )
+      profiles[ext[:bundle_id]] = ext_profile
+    end
+
     version = pubspec_version
     build = utc_build_number
 
@@ -1626,7 +1650,7 @@ platform :ios do
         method: "app-store",
         signingStyle: "manual",
         teamID: team_id,
-        provisioningProfiles: { APP_ID => profile_name },
+        provisioningProfiles: profiles,
         uploadSymbols: true,
       },
       output_directory: "build",
@@ -1677,6 +1701,20 @@ def flutter_xcode_target
     { workspace: "ios/Runner.xcworkspace" }
   else
     { project: "ios/Runner.xcodeproj" }
+  end
+end
+
+# Native targets in ios/Runner.xcodeproj that build an app extension, with
+# their Release bundle IDs (each must start with the app's own ID).
+def app_extension_targets
+  require "xcodeproj"
+  project = Xcodeproj::Project.open(File.join(REPO_ROOT, "ios/Runner.xcodeproj"))
+  project.native_targets.select { |t| t.product_type.to_s == "com.apple.product-type.app-extension" }.map do |t|
+    config = t.build_configurations.find { |c| c.name == "Release" }
+    id = config ? config.build_settings["PRODUCT_BUNDLE_IDENTIFIER"].to_s : ""
+    UI.user_error!("App extension #{t.name} has no Release PRODUCT_BUNDLE_IDENTIFIER") if id.empty? || id.include?("$(")
+    UI.user_error!("App extension #{t.name} (#{id}) must start with #{APP_ID}.") unless id.start_with?("#{APP_ID}.")
+    { name: t.name, bundle_id: id }
   end
 end
 

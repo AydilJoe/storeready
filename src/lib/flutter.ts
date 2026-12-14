@@ -112,7 +112,7 @@ export function extractAndroidAppId(gradleText: string | undefined): string | un
 
 /**
  * Extracts `PRODUCT_BUNDLE_IDENTIFIER` for the main iOS Runner target from
- * `ios/Runner.xcodeproj/project.pbxproj`, ignoring test targets (`RunnerTests`).
+ * `ios/Runner.xcodeproj/project.pbxproj`, ignoring test targets (`RunnerTests`) and app extensions.
  */
 export function extractIosBundleId(pbxprojText: string | undefined): string | undefined {
   if (!pbxprojText) return undefined;
@@ -120,7 +120,9 @@ export function extractIosBundleId(pbxprojText: string | undefined): string | un
   const candidates = matches
     .map((m) => m[1].trim())
     .filter((id) => id && !id.includes("$(") && !/\.RunnerTests$/i.test(id) && !/Tests$/i.test(id));
-  return candidates[0];
+  // App extensions (widgets, share sheets) carry the app's ID plus a suffix,
+  // so the shortest ID is the app's own, wherever Xcode listed it.
+  return candidates.reduce<string | undefined>((best, id) => (!best || id.length < best.length ? id : best), undefined);
 }
 
 /** Extracts display app name from iOS Info.plist, AndroidManifest.xml, or pubspec name. */

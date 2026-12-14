@@ -143,6 +143,11 @@ describe("flutter helpers", () => {
     expect(extractAndroidAppId(SAMPLE_GRADLE_KTS)).toBe("com.chairside.dental");
     expect(extractAndroidAppId(SAMPLE_GRADLE_GROOVY)).toBe("com.chairside.dental");
     expect(extractIosBundleId(SAMPLE_PBXPROJ)).toBe("com.chairside.dental");
+    expect(
+      extractIosBundleId(
+        "PRODUCT_BUNDLE_IDENTIFIER = com.chairside.dental.Widget;\nPRODUCT_BUNDLE_IDENTIFIER = com.chairside.dental;",
+      ),
+    ).toBe("com.chairside.dental");
     expect(extractFlutterAppName({ infoPlist: SAMPLE_INFO_PLIST, pubspecName: "chairside_app" })).toBe("Chairside");
     expect(extractFlutterAppName({ pubspecName: "chairside_app" })).toBe("Chairside App");
     expect(extractFvmFlutterVersion('{"flutter": "3.29.0"}')).toBe("3.29.0");
@@ -265,6 +270,9 @@ describe("Flutter workflow & Fastfile generation", () => {
         expect(ff.content).toBe(FLUTTER_FASTFILE);
         expect(ff.content).toContain("ios/Runner.xcworkspace");
         expect(ff.content).toContain("pubspec_version");
+        expect(ff.content).toContain("app_extension_targets.each");
+        expect(ff.content).toContain("com.apple.product-type.app-extension");
+        expect(ff.content).toContain("provisioningProfiles: profiles,");
         expect(ff.content).toContain(String.raw`/^version:\s*['"]?(\d+\.\d+\.\d+)/`);
         expect(ff.content).toContain("DEVELOPMENT_TEAM=#{team_id} CODE_SIGN_STYLE=Manual");
       }
